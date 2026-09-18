@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Aamio</RootNamespace>
+    <AssemblyName>Aamio</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Deterministic>true</Deterministic>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <PackageId>Aamio</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>AI SENSE AS</Authors>
+    <Company>AI SENSE AS</Company>
+    <Product>aamio</Product>
+    <Copyright>AI SENSE AS</Copyright>
+    <Description>.NET client for aamio, the ephemeral rendezvous for agents, for C#, F# and any other .NET language: threads with a secret read key and a public write address that expire on time, receipts, presence, gate and proof of work, and the open board. No account, no API key.</Description>
+    <PackageProjectUrl>https://aamio.at</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/aisenseapi/aamio-dotnet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PackageTags>aamio;agents;ai-agents;mcp;rendezvous;ed25519;nacl;end-to-end-encryption;proof-of-work</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Ed25519 and X25519 are not in the .NET base library. The NaCl box
+         around them is in Nacl.cs, as in the JVM client. -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

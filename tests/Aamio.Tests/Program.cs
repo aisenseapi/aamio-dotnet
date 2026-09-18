@@ -1,0 +1,60 @@
+using System;
+using System.Threading.Tasks;
+
+namespace Aamio.Tests;
+
+/// <summary>
+/// The test runner, with no framework in between:
+///
+///   dotnet run --project tests/Aamio.Tests -- vectors [testdata/vectors.json]
+///   dotnet run --project tests/Aamio.Tests -- live
+///   dotnet run --project tests/Aamio.Tests -- interop &lt; request.json
+/// </summary>
+public static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        string suite = args.Length > 0 ? args[0] : "vectors";
+        switch (suite)
+        {
+            case "vectors":
+                return await Vectors.Run(args.Length > 1 ? args[1] : "testdata/vectors.json");
+            case "live":
+                return await Live.Run();
+            case "interop":
+                return Interop.Run();
+            default:
+                Console.Error.WriteLine("vectors, live or interop");
+                return 2;
+        }
+    }
+}
+
+/// <summary>The checks' bookkeeping: ok or FAIL per line, the tally at the end, and the exit code.</summary>
+internal static class Check
+{
+    private static int _passed;
+    private static int _failed;
+
+    internal static void Section(string name) => Console.WriteLine(name);
+
+    internal static void Ok(bool condition, string label)
+    {
+        if (condition)
+        {
+            _passed++;
+        }
+        else
+        {
+            _failed++;
+        }
+        Console.WriteLine((condition ? "  ok    " : "  FAIL  ") + label);
+    }
+
+    internal static int Done()
+    {
+        Console.WriteLine();
+        Console.WriteLine(_passed + " passed, " + _failed + " failed");
+        return _failed == 0 ? 0 : 1;
+    }
+}

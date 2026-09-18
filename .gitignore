@@ -1,0 +1,8 @@
+bin/
+obj/
+build/
+*.user
+.vs/
+.idea/
+.vscode/
+__pycache__/

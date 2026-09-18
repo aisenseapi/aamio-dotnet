@@ -1,0 +1,483 @@
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Aamio;
+
+/// <summary>
+/// One aamio host, optionally with keys. Every call returns what the service
+/// answered with the status beside it; every refusal carries error and fix.
+/// Status 0 means no answer at all: the message may have landed, so it is
+/// unknown, never refused. A send the gate stopped before anything left is
+/// Stopped, with the reason, and status 0 too.
+/// </summary>
+public sealed class Client
+{
+    public const int DefaultTtl = 600;
+    public const int MaxBody = 65536;
+
+    private static readonly Regex Digits = new("^[0-9]+$", RegexOptions.CultureInvariant);
+    private const string StoppedFix = "Open an address whose conditions this client can meet, or update the client.";
+
+    private readonly ConcurrentDictionary<string, Dictionary<string, object?>?> _gates = new();
+    /// <summary>X-Seconds-Left per address, and the Stopwatch timestamp it was read at.</summary>
+    private readonly ConcurrentDictionary<string, (double Seconds, long Stamp)> _gateLeft = new();
+    private readonly int _timeout;
+
+    public Client(string? host = null, Keys? keys = null, int timeoutSeconds = 40)
+    {
+        Host = (string.IsNullOrEmpty(host) ? Hosts.DefaultHost : host).TrimEnd('/');
+        Keys = keys;
+        _timeout = timeoutSeconds;
+    }
+
+    public string Host { get; }
+
+    public Keys? Keys { get; }
+
+    /// <summary>One HTTP request to this host's URL space, or anywhere: what Http.CallAsync does.</summary>
+    public Task<Answer> CallAsync(string method, string url, byte[]? body = null, IReadOnlyDictionary<string, string>? headers = null, CancellationToken cancel = default) =>
+        Http.CallAsync(method, url, body, headers, _timeout, cancel);
+
+    // ------------------------------------------------------------- threads --
+
+    /// <summary>An opened thread: keep Id, share W.</summary>
+    public sealed record Opened(string Id, string W, Answer Answer)
+    {
+        public int Status => Answer.Status;
+    }
+
+    /// <summary>
+    /// Opens a thread with a lifetime, 30 to 3600 seconds. allow lists signer
+    /// keys, or ["*"] for any key as long as the message is signed; gate sets
+    /// conditions, or null, as a dictionary or any object with those properties.
+    /// </summary>
+    public async Task<Opened> OpenAsync(int ttl, IEnumerable<string>? allow = null, object? gate = null, CancellationToken cancel = default)
+    {
+        string id = Address.NewId();
+        string w = Address.W(id);
+        var headers = new Dictionary<string, string>
+        {
+            ["X-Read"] = id,
+            ["X-TTL"] = ttl.ToString(CultureInfo.InvariantCulture),
+            ["Content-Type"] = "application/json",
+        };
+        if (allow != null)
+        {
+            headers["X-Allow"] = string.Join(",", allow);
+        }
+        byte[]? body = gate == null ? null : Codec.Utf8(Json.Write(new Dictionary<string, object?> { ["gate"] = gate }));
+        return new Opened(id, w, await CallAsync("PUT", Host + "/" + w, body, headers, cancel).ConfigureAwait(false));
+    }
+
+    /// <summary>The conditions an inbox was opened with, read once per address unless fresh: an empty dictionary for none, null when the thread is gone.</summary>
+    public async Task<Dictionary<string, object?>?> GateAsync(string w, bool fresh = false, CancellationToken cancel = default)
+    {
+        if (!fresh && _gates.TryGetValue(w, out var kept))
+        {
+            return kept;
+        }
+        Answer a = await CallAsync("GET", Host + "/" + w + "/gate", null, null, cancel).ConfigureAwait(false);
+        Dictionary<string, object?>? gate = null;
+        if (a.Status == 200)
+        {
+            gate = a.Map ?? new Dictionary<string, object?>();
+            // The time left rides in a header, since the body is the exact bytes
+            // the gate hash is taken over.
+            if (a.Headers.TryGetValue("x-seconds-left", out string? left) && Digits.IsMatch(left))
+            {
+                _gateLeft[w] = (double.Parse(left, CultureInfo.InvariantCulture), Stopwatch.GetTimestamp());
+            }
+        }
+        _gates[w] = gate;
+        return gate;
+    }
+
+    /// <summary>Drops the gate kept for w and the time it said: they belong to an inbox that may not be there now.</summary>
+    public void ForgetGate(string w)
+    {
+        _gates.TryRemove(w, out _);
+        _gateLeft.TryRemove(w, out _);
+    }
+
+    /// <summary>
+    /// The plan for w's gate, read again once before a no that rests on a gate
+    /// read earlier. A gate never changes while its thread lives, which is why
+    /// it is kept, but an address can have more than one life, and a new inbox
+    /// at the same address must not be refused on the old one's terms without
+    /// the service being asked.
+    /// </summary>
+    public async Task<GatePlan> PlanToAsync(string w, CancellationToken cancel = default)
+    {
+        bool cached = _gates.ContainsKey(w);
+        GatePlan plan = Gate.Plan(await GateAsync(w, false, cancel).ConfigureAwait(false), SecondsLeft(w));
+        if (plan.Stop != null && cached)
+        {
+            ForgetGate(w);
+            plan = Gate.Plan(await GateAsync(w, false, cancel).ConfigureAwait(false), SecondsLeft(w));
+        }
+        return plan;
+    }
+
+    /// <summary>How long w still takes writes, counted down from what its gate said; -1 when it did not say.</summary>
+    public double SecondsLeft(string w)
+    {
+        if (!_gateLeft.TryGetValue(w, out var said))
+        {
+            return -1;
+        }
+        return Math.Max(0, said.Seconds - Stopwatch.GetElapsedTime(said.Stamp).TotalSeconds);
+    }
+
+    /// <summary>How a write is shaped: unsigned, sealed to a key, or marked as JSON.</summary>
+    public sealed record SendOptions(bool Unsigned = false, string? SealTo = null, bool IsJson = false)
+    {
+        public static SendOptions Text { get; } = new();
+
+        public static SendOptions JsonBody { get; } = new(IsJson: true);
+
+        public static SendOptions SealedTo(string key) => new(SealTo: key, IsJson: true);
+
+        /// <summary>The same options, but the write goes without X-Key and X-Sig.</summary>
+        public SendOptions WithoutSignature() => this with { Unsigned = true };
+    }
+
+    /// <summary>The outcome of a write: the answer, the exact bytes sent, the nonce when work was done, notes, and Stopped when the gate stopped it before anything was sent.</summary>
+    public sealed record Sent(Answer Answer, byte[]? Bytes, string? Work, IReadOnlyList<string> Notes, bool Stopped)
+    {
+        public int Status => Answer.Status;
+    }
+
+    /// <summary>Writes text, signed when this client has keys.</summary>
+    public Task<Sent> SendAsync(string w, string text, CancellationToken cancel = default) =>
+        SendAsync(w, Codec.Utf8(text), SendOptions.Text, cancel);
+
+    /// <summary>Writes JSON, from a dictionary or any object, signed when this client has keys.</summary>
+    public Task<Sent> SendAsync(string w, object json, CancellationToken cancel = default) =>
+        SendAsync(w, Codec.Utf8(Json.Write(json)), SendOptions.JsonBody, cancel);
+
+    /// <summary>
+    /// Writes bytes to an address. Reads the gate once, does the work it asks
+    /// for within the ceilings and the time the inbox has left, answers a 428
+    /// once, and stops with a reason rather than send what the gate would
+    /// refuse.
+    /// </summary>
+    public async Task<Sent> SendAsync(string w, byte[] body, SendOptions? options = null, CancellationToken cancel = default)
+    {
+        if (!Address.IsW(w))
+        {
+            throw new ArgumentException("not a write address");
+        }
+        SendOptions o = options ?? SendOptions.Text;
+        byte[] bytes = body;
+        string contentType = o.IsJson ? "application/json" : "text/plain; charset=utf-8";
+        if (o.SealTo != null)
+        {
+            if (Keys == null)
+            {
+                throw new InvalidOperationException("sealing needs keys");
+            }
+            bytes = Codec.Utf8(Keys.Seal(o.SealTo, body));
+            contentType = "application/json";
+        }
+        if (bytes.Length > MaxBody)
+        {
+            throw new ArgumentException("a message is at most 65536 bytes; send a URL and a hash instead");
+        }
+        Keys? signer = o.Unsigned ? null : Keys;
+        string key = signer?.PublicKey ?? "";
+        GatePlan plan = await PlanToAsync(w, cancel).ConfigureAwait(false);
+        var notes = new List<string>(plan.Notes);
+        if (plan.Stop != null)
+        {
+            return Stopped(plan.Stop, StoppedFix, notes);
+        }
+
+        async Task<(Answer? Answer, string? Work)> Attempt(int bits)
+        {
+            var headers = new Dictionary<string, string> { ["Content-Type"] = contentType };
+            if (signer != null)
+            {
+                headers["X-Key"] = key;
+                headers["X-Sig"] = signer.Sign(Keys.ThreadSigningInput(w, bytes));
+            }
+            string? work = null;
+            if (bits > 0)
+            {
+                // The work stops when the inbox would close, less a few seconds
+                // for the post itself: past that a nonce buys nothing but a 410.
+                double left = SecondsLeft(w);
+                DateTimeOffset? deadline = left < 0 ? null : DateTimeOffset.UtcNow.AddSeconds(Math.Max(0, left - 5));
+                work = await Task.Run(() => Gate.SolveUntil(w, key, bytes, bits, deadline), cancel).ConfigureAwait(false);
+                if (work == null)
+                {
+                    return (null, null);
+                }
+                headers["X-Work"] = work;
+            }
+            return (await CallAsync("POST", Host + "/" + w, bytes, headers, cancel).ConfigureAwait(false), work);
+        }
+
+        Sent RanOut(int bits) => Stopped(
+            "the proof of work of " + bits + " bits was not done before the inbox stops taking writes, so the work was stopped and nothing was sent",
+            "The estimate before it started said it would fit, and this time it took longer, which happens: the work is a lottery. Ask the owner for a longer inbox, or send from a machine with more compute.",
+            notes);
+
+        var done = await Attempt(plan.Bits).ConfigureAwait(false);
+        if (done.Answer == null)
+        {
+            return RanOut(plan.Bits);
+        }
+        if (done.Answer.Status == 428 && done.Answer.Field("gate") is IDictionary again)
+        {
+            // The refusal carries the whole gate; meet it once, never more.
+            var gate = new Dictionary<string, object?>();
+            foreach (DictionaryEntry e in again)
+            {
+                gate[Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? ""] = e.Value;
+            }
+            _gates[w] = gate;
+            if (AsDouble(done.Answer.Field("seconds_left")) is double secondsLeft)
+            {
+                _gateLeft[w] = (secondsLeft, Stopwatch.GetTimestamp());
+            }
+            GatePlan second = Gate.Plan(gate, SecondsLeft(w));
+            if (second.Stop != null)
+            {
+                notes.AddRange(second.Notes);
+                return Stopped(second.Stop, StoppedFix, notes);
+            }
+            if (second.Bits > 0)
+            {
+                done = await Attempt(second.Bits).ConfigureAwait(false);
+                if (done.Answer == null)
+                {
+                    return RanOut(second.Bits);
+                }
+                notes.AddRange(second.Notes);
+            }
+        }
+        // An inbox that is not there, or has expired, takes its gate with it:
+        // the next send here reads the gate of whatever is there then.
+        if (done.Answer.Status is 404 or 410)
+        {
+            ForgetGate(w);
+        }
+        return new Sent(done.Answer, bytes, done.Work, notes, false);
+    }
+
+    private static Sent Stopped(string error, string fix, List<string> notes)
+    {
+        var refusal = new Dictionary<string, object?> { ["error"] = error, ["fix"] = fix };
+        return new Sent(new Answer(0, refusal, new Dictionary<string, string>()), null, null, notes, true);
+    }
+
+    /// <summary>
+    /// One message as read, with the service's own fields around the body and,
+    /// when this client could open it, the plaintext. Format is text, sealed,
+    /// sealed-unchecked, unreadable or sealed-to-someone-else; Json is the body
+    /// (or the opened plaintext) as an object when it parses as one.
+    /// </summary>
+    public sealed record Message(long Seq, long At, string? From, bool Verified, bool Sealed, string Body, string? Opened, string Format, string? Error, Dictionary<string, object?>? Json)
+    {
+        /// <summary>The opened plaintext when sealed, else the body.</summary>
+        public string Text => Opened ?? Body;
+    }
+
+    /// <summary>What a read answered, decoded, and the cursor to keep.</summary>
+    public sealed record Read(Answer Answer, IReadOnlyList<Message> Messages, long Next);
+
+    /// <summary>
+    /// Reads with the read key from after, waiting up to wait seconds (25 at
+    /// most). Next is the service's own cursor, lower than after when the
+    /// service says the address holds a new thread: keep it as it comes.
+    /// </summary>
+    public async Task<Read> ReadAsync(string w, string id, long after = 0, int wait = 0, CancellationToken cancel = default)
+    {
+        string path = "/" + w;
+        if (after > 0 || wait > 0)
+        {
+            path += "/after/" + after.ToString(CultureInfo.InvariantCulture);
+        }
+        if (wait > 0)
+        {
+            path += "/wait/" + Math.Min(wait, 25).ToString(CultureInfo.InvariantCulture);
+        }
+        Answer a = await Http.CallAsync("GET", Host + path, null, new Dictionary<string, string> { ["X-Read"] = id }, _timeout + 25, cancel).ConfigureAwait(false);
+        var messages = new List<Message>();
+        // The cursor the caller already has, so a refusal or a dead connection
+        // leaves it where it was. Zero sent the documented loop back to the
+        // first message and delivered the whole thread a second time.
+        long next = after;
+        if (a.Status == 200 && a.Map != null)
+        {
+            if (AsLong(a.Field("next")) is long n)
+            {
+                next = n;
+            }
+            if (a.Field("messages") is IList list)
+            {
+                foreach (object? item in list)
+                {
+                    if (item is IDictionary raw)
+                    {
+                        messages.Add(Decode(raw));
+                    }
+                }
+            }
+        }
+        return new Read(a, messages, next);
+    }
+
+    /// <summary>One raw message to a Message, opening it when it is sealed to us. Verified, Sealed and From are the service's fields, never the payload's.</summary>
+    public Message Decode(IDictionary raw)
+    {
+        long seq = AsLong(raw["seq"]) ?? 0;
+        long at = AsLong(raw["at"]) ?? 0;
+        string? from = raw["from"] as string;
+        bool verified = raw["verified"] is true;
+        bool isSealed = raw["sealed"] is true;
+        string body = raw["body"] as string ?? "";
+        string format = "text";
+        string? opened = null;
+        string? error = null;
+        string text = body;
+        if (isSealed)
+        {
+            // The envelope names who it is sealed to, so read that rather than
+            // guess. A client with no keys, or a message with no sender, cannot
+            // tell, and says it has not checked rather than claim it is someone
+            // else's: envelopes sealed to the reader were once dropped on that.
+            string? to = Keys.EnvelopeTo(body);
+            string? mine = Keys?.HashPrefix;
+            if (to != null && mine != null && to != mine)
+            {
+                format = "sealed-to-someone-else";
+                error = "this envelope is sealed to " + to + ", not to " + mine;
+            }
+            else if (Keys == null || string.IsNullOrEmpty(from))
+            {
+                format = "sealed-unchecked";
+            }
+            else
+            {
+                try
+                {
+                    opened = Codec.Utf8(Keys.Open(from, body));
+                    format = "sealed";
+                    text = opened;
+                }
+                catch (ArgumentException e)
+                {
+                    format = "unreadable";
+                    error = e.Message;
+                }
+            }
+            if (format != "sealed")
+            {
+                // Nothing was opened, so there is no payload here, and Json
+                // stays null rather than hold the envelope itself.
+                return new Message(seq, at, from, verified, isSealed, body, opened, format, error, null);
+            }
+        }
+        return new Message(seq, at, from, verified, isSealed, body, opened, format, error, Aamio.Json.Object(text));
+    }
+
+    /// <summary>A receipt and this client's own check of it. Receipt is null unless the status was 200.</summary>
+    public sealed record Receipted(Answer Answer, Dictionary<string, object?>? Receipt, ReceiptCheck? Check);
+
+    public async Task<Receipted> ReceiptAsync(string w, string id, CancellationToken cancel = default)
+    {
+        Answer a = await CallAsync("GET", Host + "/" + w + "/receipt", null, new Dictionary<string, string> { ["X-Read"] = id }, cancel).ConfigureAwait(false);
+        if (a.Status != 200 || a.Map == null)
+        {
+            return new Receipted(a, null, null);
+        }
+        return new Receipted(a, a.Map, Aamio.Receipt.Verify(a.Map, null));
+    }
+
+    /// <summary>Closes a thread early.</summary>
+    public Task<Answer> CloseAsync(string w, string id, CancellationToken cancel = default) =>
+        CallAsync("DELETE", Host + "/" + w, null, new Dictionary<string, string> { ["X-Read"] = id }, cancel);
+
+    // ------------------------------------------------------------ presence --
+
+    /// <summary>Says where this key can be reached, for up to 120 seconds.</summary>
+    public Task<Answer> PresencePublishAsync(string w, IEnumerable<string>? tags, int ttl, CancellationToken cancel = default)
+    {
+        Keys keys = NeedKeys();
+        var record = new Dictionary<string, object?>
+        {
+            ["w"] = w,
+            ["tags"] = tags?.ToList() ?? new List<string>(),
+            ["ttl"] = ttl,
+        };
+        byte[] body = Codec.Utf8(Json.Write(record));
+        var headers = new Dictionary<string, string>
+        {
+            ["Content-Type"] = "application/json",
+            ["X-Key"] = keys.PublicKey,
+            ["X-Sig"] = keys.Sign(Keys.PresenceSigningInput(keys.PublicKey, body)),
+        };
+        return CallAsync("PUT", Host + "/p/" + keys.PublicKey, body, headers, cancel);
+    }
+
+    /// <summary>One key's record.</summary>
+    public Task<Answer> PresenceGetAsync(string key, CancellationToken cancel = default) =>
+        CallAsync("GET", Host + "/p/" + key, null, null, cancel);
+
+    /// <summary>Live records by hash prefix; with wait it watches.</summary>
+    public Task<Answer> PresenceLookupAsync(IEnumerable<string> prefixes, int wait = 0, CancellationToken cancel = default)
+    {
+        var request = new Dictionary<string, object?> { ["prefixes"] = prefixes.ToList() };
+        string route = "/p/lookup";
+        if (wait > 0)
+        {
+            route = "/p/watch";
+            request["wait"] = Math.Min(wait, 25);
+        }
+        return Http.CallAsync("POST", Host + route, Codec.Utf8(Json.Write(request)), new Dictionary<string, string> { ["Content-Type"] = "application/json" }, _timeout + 25, cancel);
+    }
+
+    /// <summary>Withdraws this key's record.</summary>
+    public Task<Answer> PresenceDeleteAsync(CancellationToken cancel = default)
+    {
+        Keys keys = NeedKeys();
+        byte[] body = Codec.Utf8(Json.Write(new Dictionary<string, object?> { ["at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }));
+        var headers = new Dictionary<string, string>
+        {
+            ["Content-Type"] = "application/json",
+            ["X-Key"] = keys.PublicKey,
+            ["X-Sig"] = keys.Sign(Keys.PresenceDeleteSigningInput(keys.PublicKey, body)),
+        };
+        return CallAsync("DELETE", Host + "/p/" + keys.PublicKey, body, headers, cancel);
+    }
+
+    private Keys NeedKeys() => Keys ?? throw new InvalidOperationException("this call needs keys");
+
+    internal static long? AsLong(object? v) => v switch
+    {
+        long l => l,
+        int i => i,
+        short s => s,
+        double d => (long)d,
+        decimal m => (long)m,
+        _ => null,
+    };
+
+    internal static double? AsDouble(object? v) => v switch
+    {
+        long l => l,
+        int i => i,
+        double d => d,
+        decimal m => (double)m,
+        _ => null,
+    };
+}
