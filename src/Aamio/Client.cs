@@ -48,10 +48,16 @@ public sealed class Client
 
     // ------------------------------------------------------------- threads --
 
-    /// <summary>An opened thread: keep Id, share W.</summary>
+    /// <summary>
+    /// An opened thread: keep Id, share W. Allow is the allowlist it was opened
+    /// with, kept here because the service holds it in memory only: see
+    /// ReadThreadAsync. It is empty for a thread opened without one.
+    /// </summary>
     public sealed record Opened(string Id, string W, Answer Answer)
     {
         public int Status => Answer.Status;
+
+        public IReadOnlyList<string> Allow { get; init; } = Array.Empty<string>();
     }
 
     /// <summary>
@@ -69,12 +75,14 @@ public sealed class Client
             ["X-TTL"] = ttl.ToString(CultureInfo.InvariantCulture),
             ["Content-Type"] = "application/json",
         };
-        if (allow != null)
+        List<string>? list = allow == null ? null : new List<string>(allow);
+        if (list != null)
         {
-            headers["X-Allow"] = string.Join(",", allow);
+            headers["X-Allow"] = string.Join(",", list);
         }
         byte[]? body = gate == null ? null : Codec.Utf8(Json.Write(new Dictionary<string, object?> { ["gate"] = gate }));
-        return new Opened(id, w, await CallAsync("PUT", Host + "/" + w, body, headers, cancel).ConfigureAwait(false));
+        Answer answer = await CallAsync("PUT", Host + "/" + w, body, headers, cancel).ConfigureAwait(false);
+        return new Opened(id, w, answer) { Allow = list == null ? Array.Empty<string>() : list.AsReadOnly() };
     }
 
     /// <summary>The conditions an inbox was opened with, read once per address unless fresh: an empty dictionary for none, null when the thread is gone.</summary>
@@ -289,15 +297,104 @@ public sealed class Client
     {
         /// <summary>The opened plaintext when sealed, else the body.</summary>
         public string Text => Opened ?? Body;
+
+        /// <summary>
+        /// Set by ReadAsync when something that should have held did not: the
+        /// service called the message verified, or gave its hash, and it does
+        /// not check out here. Verified is then false and From is null.
+        /// </summary>
+        public string? UnverifiedBecause { get; init; }
     }
 
-    /// <summary>What a read answered, decoded, and the cursor to keep.</summary>
-    public sealed record Read(Answer Answer, IReadOnlyList<Message> Messages, long Next);
+    /// <summary>A message the thread's own allowlist kept out of what ReadThreadAsync handed over.</summary>
+    public sealed record KeptOut(long Seq, string Why);
+
+    /// <summary>What a read answered, decoded, and the cursor to keep. KeptOut is what ReadThreadAsync left out, and empty for a plain read.</summary>
+    public sealed record Read(Answer Answer, IReadOnlyList<Message> Messages, long Next)
+    {
+        public IReadOnlyList<KeptOut> KeptOut { get; init; } = Array.Empty<KeptOut>();
+    }
+
+    /// <summary>What this client found when it checked a message: see CheckMessage.</summary>
+    public sealed record Checked(bool Verified, string? WhyNot, string? Sha256);
+
+    /// <summary>
+    /// Checks one message as the service returned it: the body is hashed and
+    /// compared with the sha256 beside it, and the signature verified over the
+    /// address being read. verified in an answer is the service's word, and the
+    /// trust model says an operator cannot forge a signature, which only holds
+    /// for a reader that checks. WhyNot is null for a message that verified and
+    /// for an ordinary unsigned one, and a sentence when something that should
+    /// have held did not.
+    /// </summary>
+    public static Checked CheckMessage(string w, IDictionary raw)
+    {
+        if (raw["body"] is not string body)
+        {
+            return new Checked(false, "the message has no body to check", null);
+        }
+        string digest = Codec.Sha256Hex(body);
+        if (raw["sha256"] as string != digest)
+        {
+            return new Checked(false, "the body does not hash to the sha256 the service gave with it, so these are not the bytes that were stored", digest);
+        }
+        string from = raw["from"] as string ?? "";
+        string signature = raw["sig"] as string ?? "";
+        bool claimed = raw["verified"] is true;
+        if (from.Length == 0 || signature.Length == 0)
+        {
+            return new Checked(false, claimed ? "the service calls it verified and gave no key or signature to check" : null, digest);
+        }
+        if (Keys.Verify(from, signature, Keys.ThreadSigningInput(w, body)))
+        {
+            return new Checked(true, null, digest);
+        }
+        return new Checked(false, "the signature does not check out for this key, this address and these bytes" + (claimed ? ", though the service said it did" : ""), digest);
+    }
+
+    /// <summary>
+    /// ReadAsync for a thread this client opened, with the allowlist it was
+    /// opened with applied to what is read. The service enforces the list while
+    /// it holds the thread, and it holds it in memory: a write to the address
+    /// after its store was emptied opens a thread with no list. With named
+    /// keys, only messages verified here from one of them are handed over; with
+    /// "*", only messages verified here from any key. The rest is listed under
+    /// KeptOut, never dropped in silence. The cursor covers both.
+    /// </summary>
+    public async Task<Read> ReadThreadAsync(Opened thread, long after = 0, int wait = 0, CancellationToken cancel = default)
+    {
+        Read read = await ReadAsync(thread.W, thread.Id, after, wait, cancel).ConfigureAwait(false);
+        if (thread.Allow.Count == 0)
+        {
+            return read;
+        }
+        bool anySigned = thread.Allow.Contains("*");
+        var handed = new List<Message>();
+        var kept = new List<KeptOut>();
+        foreach (Message m in read.Messages)
+        {
+            if (m.Verified && m.From != null && (anySigned || thread.Allow.Contains(m.From)))
+            {
+                handed.Add(m);
+                continue;
+            }
+            kept.Add(new KeptOut(m.Seq, anySigned
+                ? "this thread was opened for signed messages only, and this one did not verify here"
+                : "this thread was opened for named keys, and this one was not signed by one of them, as checked here"));
+        }
+        return new Read(read.Answer, handed, read.Next) { KeptOut = kept };
+    }
 
     /// <summary>
     /// Reads with the read key from after, waiting up to wait seconds (25 at
     /// most). Next is the service's own cursor, lower than after when the
     /// service says the address holds a new thread: keep it as it comes.
+    ///
+    /// Every message is checked here before it is handed over: the body is
+    /// hashed and compared with the sha256 beside it, and the signature is
+    /// verified over this address. Verified and From on what comes back are
+    /// this client's result, not the service's word, and a message the service
+    /// called verified that does not check out says why in UnverifiedBecause.
     /// </summary>
     public async Task<Read> ReadAsync(string w, string id, long after = 0, int wait = 0, CancellationToken cancel = default)
     {
@@ -328,7 +425,7 @@ public sealed class Client
                 {
                     if (item is IDictionary raw)
                     {
-                        messages.Add(Decode(raw));
+                        messages.Add(DecodeAt(w, raw));
                     }
                 }
             }
@@ -336,7 +433,38 @@ public sealed class Client
         return new Read(a, messages, next);
     }
 
-    /// <summary>One raw message to a Message, opening it when it is sealed to us. Verified, Sealed and From are the service's fields, never the payload's.</summary>
+    /// <summary>
+    /// Decode for a message read at w: the hash and the signature are checked
+    /// first, and everything Decode does goes by that result. A message that
+    /// does not verify here has no From, so a sealed body under a forged sender
+    /// is not opened against the key it claimed.
+    /// </summary>
+    public Message DecodeAt(string w, IDictionary raw)
+    {
+        Checked result = CheckMessage(w, raw);
+        var copy = new Dictionary<string, object?>();
+        foreach (DictionaryEntry entry in raw)
+        {
+            copy[Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? ""] = entry.Value;
+        }
+        copy["verified"] = result.Verified;
+        if (!result.Verified)
+        {
+            copy["from"] = null;
+        }
+        if (result.Sha256 != null)
+        {
+            copy["sha256"] = result.Sha256;
+        }
+        return Decode(copy) with { UnverifiedBecause = result.WhyNot };
+    }
+
+    /// <summary>
+    /// One raw message to a Message, opening it when it is sealed to us.
+    /// Verified, Sealed and From are never taken from the payload. Decode takes
+    /// the service's fields as they are; ReadAsync goes through DecodeAt, which
+    /// checks them first.
+    /// </summary>
     public Message Decode(IDictionary raw)
     {
         long seq = AsLong(raw["seq"]) ?? 0;

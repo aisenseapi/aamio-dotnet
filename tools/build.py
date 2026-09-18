@@ -44,6 +44,7 @@ def main():
     tests = os.path.join("tests", "Aamio.Tests")
     run("build", tests, "-c", "Release", "-tl:off", "-nologo")
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "vectors", os.path.join("testdata", "vectors.json"))
+    run("run", "--no-build", "-c", "Release", "--project", tests, "--", "reader", os.path.join("testdata", "vectors.json"))
     run("pack", os.path.join("src", "Aamio"), "-c", "Release", "-o", "build", "-tl:off", "-nologo")
     if "--live" in sys.argv:
         run("run", "--no-build", "-c", "Release", "--project", tests, "--", "live")

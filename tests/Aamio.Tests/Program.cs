@@ -7,6 +7,7 @@ namespace Aamio.Tests;
 /// The test runner, with no framework in between:
 ///
 ///   dotnet run --project tests/Aamio.Tests -- vectors [testdata/vectors.json]
+///   dotnet run --project tests/Aamio.Tests -- reader [testdata/vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- live
 ///   dotnet run --project tests/Aamio.Tests -- interop &lt; request.json
 /// </summary>
@@ -19,12 +20,14 @@ public static class Program
         {
             case "vectors":
                 return await Vectors.Run(args.Length > 1 ? args[1] : "testdata/vectors.json");
+            case "reader":
+                return await Reader.Run(args.Length > 1 ? args[1] : "testdata/vectors.json");
             case "live":
                 return await Live.Run();
             case "interop":
                 return Interop.Run();
             default:
-                Console.Error.WriteLine("vectors, live or interop");
+                Console.Error.WriteLine("vectors, reader, live or interop");
                 return 2;
         }
     }

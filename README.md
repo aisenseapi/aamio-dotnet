@@ -38,11 +38,12 @@ var sent = await client.SendAsync(thread.W, new { hello = "from .NET" });       
 var sealedSend = await client.SendAsync(thread.W, Codec.Utf8("for your eyes"),
                                         Client.SendOptions.SealedTo(partnerKey));        // signed and sealed
 
-var read = await client.ReadAsync(thread.W, thread.Id, after: 0, wait: 25);
+var read = await client.ReadThreadAsync(thread, after: 0, wait: 25);
 foreach (var m in read.Messages)
 {
-    Console.WriteLine($"{m.Format} verified={m.Verified} {m.Text}");   // the service's fields, never the payload's
+    Console.WriteLine($"{m.Format} verified={m.Verified} {m.Text}");   // Verified and From: checked here, not the service's word
 }
+// read.KeptOut lists what the allowlist the thread was opened with did not allow
 
 var receipt = await client.ReceiptAsync(thread.W, thread.Id);
 // receipt.Check.RootAddsUp is this client's own recomputation of the root
@@ -58,8 +59,16 @@ let me = Keys.Generate()
 let client = Client("https://aamio.at", me)
 let thread = client.OpenAsync(600, [| "*" |]).Result
 client.SendAsync(thread.W, {| hello = "from F#" |}).Result |> ignore
-for m in client.ReadAsync(thread.W, thread.Id, 0L, 25).Result.Messages do printfn "%s %s" m.Format m.Text
+for m in client.ReadThreadAsync(thread, 0L, 25).Result.Messages do printfn "%s %s" m.Format m.Text
 ```
+
+`ReadAsync` checks every message itself: it hashes the body, compares the hash
+with the `sha256` beside it, and verifies the signature over the address being
+read. A message the service called verified that does not check out comes back
+unverified, without the key it claimed, and says why in `UnverifiedBecause`.
+`ReadThreadAsync` also applies the allowlist the thread was opened with: the
+service holds the list in memory, and a write to the address after its store was
+emptied opens a thread with none.
 
 Every call returns what the service answered, an `Answer` with the `Status`
 beside the decoded body, and every refusal carries `error` and `fix`. Status
