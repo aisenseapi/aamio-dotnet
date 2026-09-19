@@ -212,6 +212,7 @@ public static class Json
     private sealed class Parser
     {
         private readonly string _s;
+        private int _depth;
         public int Pos;
 
         public Parser(string s)
@@ -228,6 +229,30 @@ public static class Json
         }
 
         public object? Value()
+        {
+            bool container = Peek() is '{' or '[';
+            if (!container)
+            {
+                return ReadValue();
+            }
+            // A message can be deeper than the process stack. Reject it while
+            // it can still be returned as text by Object's FormatException path.
+            if (_depth >= 128)
+            {
+                throw Err("nested too deep");
+            }
+            _depth++;
+            try
+            {
+                return ReadValue();
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+
+        private object? ReadValue()
         {
             char c = Peek();
             switch (c)

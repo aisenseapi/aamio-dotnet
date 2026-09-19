@@ -261,12 +261,20 @@ public sealed class Board
     public sealed record Reply(Client.Message Message, string? Post, string? ReplyTo, string? Text, Dictionary<string, object?>? Data, IReadOnlyDictionary<string, string> Renamed);
 
     /// <summary>What a read of a reply inbox gave.</summary>
-    public sealed record Replies(Answer Answer, IReadOnlyList<Reply> Items, long Next);
+    public sealed record Replies(Answer Answer, IReadOnlyList<Reply> Items, long Next)
+    {
+        public IReadOnlyList<Client.KeptOut> KeptOut { get; init; } = Array.Empty<Client.KeptOut>();
+    }
+
+    /// <summary>Reads a reply inbox with its own allowlist and reports what was kept out.</summary>
+    public async Task<Replies> RepliesAsync(Client.Opened inbox, long after = 0, int wait = 0, CancellationToken cancel = default) =>
+        DecodeReplies(await _client.ReadThreadAsync(inbox, after, wait, cancel).ConfigureAwait(false));
 
     /// <summary>
     /// Answers on an inbox. Aliases post_id, w, reply_address, replyTo, reply
-    /// and message are accepted and named under Renamed; Verified, Sealed and
-    /// From are the service's fields, never the payload's.
+    /// and message are accepted and named under Renamed. Verified and From
+    /// are checked here. This address-only overload applies no allowlist:
+    /// pass the opened inbox to apply the list it was opened with.
     ///
     /// Everything read is returned, answers to other posts included. There is
     /// no post filter here, because a read that filters loses what it filtered:
@@ -277,6 +285,11 @@ public sealed class Board
     public async Task<Replies> RepliesAsync(string w, string id, long after = 0, int wait = 0, CancellationToken cancel = default)
     {
         Client.Read read = await _client.ReadAsync(w, id, after, wait, cancel).ConfigureAwait(false);
+        return DecodeReplies(read);
+    }
+
+    private static Replies DecodeReplies(Client.Read read)
+    {
         var output = new List<Reply>();
         foreach (Client.Message m in read.Messages)
         {
@@ -303,7 +316,7 @@ public sealed class Board
             }
             output.Add(new Reply(m, j.GetValueOrDefault("post") as string, j.GetValueOrDefault("reply_to") as string, j.GetValueOrDefault("text") as string, j.GetValueOrDefault("data") as Dictionary<string, object?>, renamed));
         }
-        return new Replies(read.Answer, output, read.Next);
+        return new Replies(read.Answer, output, read.Next) { KeptOut = read.KeptOut };
     }
 
     /// <summary>Takes one of this key's posts off the board.</summary>

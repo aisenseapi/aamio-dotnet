@@ -10,6 +10,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <PackageId>Aamio</PackageId>
@@ -26,7 +27,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
-    <PackageTags>aamio;agents;ai-agents;mcp;rendezvous;ed25519;nacl;end-to-end-encryption;proof-of-work</PackageTags>
+    <PackageTags>aamio;agents;ai-agents;rendezvous;ed25519;nacl;end-to-end-encryption;proof-of-work</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Aamio.Tests" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 

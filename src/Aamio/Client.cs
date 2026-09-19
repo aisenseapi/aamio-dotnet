@@ -23,7 +23,7 @@ public sealed class Client
     public const int DefaultTtl = 600;
     public const int MaxBody = 65536;
 
-    private static readonly Regex Digits = new("^[0-9]+$", RegexOptions.CultureInvariant);
+    private static readonly Regex Digits = new("^[0-9]+\\z", RegexOptions.CultureInvariant);
     private const string StoppedFix = "Open an address whose conditions this client can meet, or update the client.";
 
     private readonly ConcurrentDictionary<string, Dictionary<string, object?>?> _gates = new();
@@ -55,9 +55,32 @@ public sealed class Client
     /// </summary>
     public sealed record Opened(string Id, string W, Answer Answer)
     {
+        private readonly IReadOnlyList<string> _allow = Array.Empty<string>();
+
         public int Status => Answer.Status;
 
-        public IReadOnlyList<string> Allow { get; init; } = Array.Empty<string>();
+        public IReadOnlyList<string> Allow { get => _allow; init => _allow = NormalizeAllow(value); }
+    }
+
+    private static IReadOnlyList<string> NormalizeAllow(IEnumerable<string>? allow)
+    {
+        var result = new List<string>();
+        foreach (string entry in allow ?? Array.Empty<string>())
+        {
+            if (entry == null)
+            {
+                throw new ArgumentException("an allowlist entry cannot be null", nameof(allow));
+            }
+            foreach (string part in entry.Split(','))
+            {
+                string key = part.Trim();
+                if (key.Length > 0 && !result.Contains(key))
+                {
+                    result.Add(key);
+                }
+            }
+        }
+        return result.Contains("*") ? Array.AsReadOnly(new[] { "*" }) : result.AsReadOnly();
     }
 
     /// <summary>
@@ -75,14 +98,14 @@ public sealed class Client
             ["X-TTL"] = ttl.ToString(CultureInfo.InvariantCulture),
             ["Content-Type"] = "application/json",
         };
-        List<string>? list = allow == null ? null : new List<string>(allow);
-        if (list != null)
+        IReadOnlyList<string> list = NormalizeAllow(allow);
+        if (list.Count > 0)
         {
             headers["X-Allow"] = string.Join(",", list);
         }
         byte[]? body = gate == null ? null : Codec.Utf8(Json.Write(new Dictionary<string, object?> { ["gate"] = gate }));
         Answer answer = await CallAsync("PUT", Host + "/" + w, body, headers, cancel).ConfigureAwait(false);
-        return new Opened(id, w, answer) { Allow = list == null ? Array.Empty<string>() : list.AsReadOnly() };
+        return new Opened(id, w, answer) { Allow = list };
     }
 
     /// <summary>The conditions an inbox was opened with, read once per address unless fresh: an empty dictionary for none, null when the thread is gone.</summary>
@@ -288,7 +311,7 @@ public sealed class Client
     }
 
     /// <summary>
-    /// One message as read, with the service's own fields around the body and,
+    /// One message as read, with Verified and From checked here and,
     /// when this client could open it, the plaintext. Format is text, sealed,
     /// sealed-unchecked, unreadable or sealed-to-someone-else; Json is the body
     /// (or the opened plaintext) as an object when it parses as one.
@@ -307,7 +330,10 @@ public sealed class Client
     }
 
     /// <summary>A message the thread's own allowlist kept out of what ReadThreadAsync handed over.</summary>
-    public sealed record KeptOut(long Seq, string Why);
+    public sealed record KeptOut(long Seq, string Why)
+    {
+        public string? UnverifiedBecause { get; init; }
+    }
 
     /// <summary>What a read answered, decoded, and the cursor to keep. KeptOut is what ReadThreadAsync left out, and empty for a plain read.</summary>
     public sealed record Read(Answer Answer, IReadOnlyList<Message> Messages, long Next)
@@ -380,7 +406,7 @@ public sealed class Client
             }
             kept.Add(new KeptOut(m.Seq, anySigned
                 ? "this thread was opened for signed messages only, and this one did not verify here"
-                : "this thread was opened for named keys, and this one was not signed by one of them, as checked here"));
+                : "this thread was opened for named keys, and this one was not signed by one of them, as checked here") { UnverifiedBecause = m.UnverifiedBecause });
         }
         return new Read(read.Answer, handed, read.Next) { KeptOut = kept };
     }
@@ -423,10 +449,9 @@ public sealed class Client
             {
                 foreach (object? item in list)
                 {
-                    if (item is IDictionary raw)
-                    {
-                        messages.Add(DecodeAt(w, raw));
-                    }
+                    // A malformed element still deserves a diagnostic; the
+                    // service cursor may already have advanced past it.
+                    messages.Add(DecodeAt(w, item as IDictionary ?? new Dictionary<string, object?>()));
                 }
             }
         }
@@ -440,6 +465,23 @@ public sealed class Client
     /// is not opened against the key it claimed.
     /// </summary>
     public Message DecodeAt(string w, IDictionary raw)
+    {
+        try
+        {
+            return CheckedDecode(w, raw);
+        }
+        catch (Exception error)
+        {
+            string why = "the message could not be checked here: " + error.GetType().Name;
+            // Invalid metadata must not make the diagnostic throw too.
+            long seq = raw["seq"] is long s ? s : raw["seq"] is int n ? n : 0;
+            long at = raw["at"] is long t ? t : raw["at"] is int a ? a : 0;
+            return new Message(seq, at, null, false, raw["sealed"] is true,
+                raw["body"] as string ?? "", null, "unreadable", why, null) { UnverifiedBecause = why };
+        }
+    }
+
+    private Message CheckedDecode(string w, IDictionary raw)
     {
         Checked result = CheckMessage(w, raw);
         var copy = new Dictionary<string, object?>();
@@ -465,7 +507,7 @@ public sealed class Client
     /// the service's fields as they are; ReadAsync goes through DecodeAt, which
     /// checks them first.
     /// </summary>
-    public Message Decode(IDictionary raw)
+    internal Message Decode(IDictionary raw)
     {
         long seq = AsLong(raw["seq"]) ?? 0;
         long at = AsLong(raw["at"]) ?? 0;

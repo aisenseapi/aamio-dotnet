@@ -11,7 +11,7 @@ namespace Aamio;
 /// <summary>
 /// What a client can say about a receipt. LocalRootMatches is null when the
 /// receipt counts more messages than the client holds, which is a receipt
-/// taken later, not a failure.
+/// taken later, not a failure. Fewer messages than were seen here is a mismatch.
 /// </summary>
 public sealed record ReceiptCheck(bool RootAddsUp, bool CommitmentMatches, bool? LocalRootMatches);
 
@@ -51,7 +51,11 @@ public static class Receipt
         bool commitmentMatches = ("sha256:" + claimed).Equals(receipt["commitment"] as string, StringComparison.Ordinal);
         bool? local = null;
         List<IDictionary> sorted = Sorted(messages);
-        if (localHashes != null && sorted.Count <= localHashes.Count)
+        if (localHashes != null && sorted.Count < localHashes.Count)
+        {
+            local = false;
+        }
+        else if (localHashes != null && sorted.Count == localHashes.Count)
         {
             bool match = true;
             for (int i = 0; i < sorted.Count; i++)

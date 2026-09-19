@@ -37,7 +37,7 @@ public static class Gate
     /// <summary>Below this the work is a second or so, and not worth timing first.</summary>
     private const int EstimateFromBits = 17;
 
-    private static readonly Regex NonceShape = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
+    private static readonly Regex NonceShape = new("^[A-Za-z0-9_-]{1,64}\\z", RegexOptions.CultureInvariant);
     private static double _rate;
 
     // ----------------------------------------------------------- canonical --

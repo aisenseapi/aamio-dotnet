@@ -13,9 +13,9 @@ namespace Aamio;
 public static class Address
 {
     private const string Alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-    private static readonly Regex IdShape = new("^[a-z0-9]{20,64}$", RegexOptions.CultureInvariant);
-    private static readonly Regex WShape = new("^[a-z2-7]{20}$", RegexOptions.CultureInvariant);
-    private static readonly Regex ScopeKeyShape = new("^[a-z0-9]{26,64}$", RegexOptions.CultureInvariant);
+    private static readonly Regex IdShape = new("^[a-z0-9]{20,64}\\z", RegexOptions.CultureInvariant);
+    private static readonly Regex WShape = new("^[a-z2-7]{20}\\z", RegexOptions.CultureInvariant);
+    private static readonly Regex ScopeKeyShape = new("^[a-z0-9]{26,64}\\z", RegexOptions.CultureInvariant);
 
     /// <summary>A read key: 26 characters of [a-z0-9] from the CSPRNG.</summary>
     public static string NewId() => NewId(26);

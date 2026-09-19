@@ -16,8 +16,8 @@ public static class Codec
     /// <summary>This client's version, as it names itself in User-Agent.</summary>
     public const string Version = "0.1.0";
 
-    private static readonly Regex KeyShape = new("^[A-Za-z0-9_-]{43}$", RegexOptions.CultureInvariant);
-    private static readonly Regex Base64Chars = new("^[A-Za-z0-9+/_-]*$", RegexOptions.CultureInvariant);
+    private static readonly Regex KeyShape = new("^[A-Za-z0-9_-]{43}\\z", RegexOptions.CultureInvariant);
+    private static readonly Regex Base64Chars = new("^[A-Za-z0-9+/_-]*\\z", RegexOptions.CultureInvariant);
     private const string Base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567";
     private static readonly UTF8Encoding Utf8Strict = new(false);
 

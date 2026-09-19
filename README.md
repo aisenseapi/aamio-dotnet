@@ -70,6 +70,13 @@ unverified, without the key it claimed, and says why in `UnverifiedBecause`.
 service holds the list in memory, and a write to the address after its store was
 emptied opens a thread with none.
 
+The list is normalised before sending and kept locally, never taken from the
+service's echo. `KeptOut` preserves `UnverifiedBecause`, so a forged answer is
+distinguishable from an unsigned stranger even behind a list. Malformed
+messages do not stop a read. JSON nesting beyond 128 levels is returned as
+text, and another decoding failure becomes an unverified diagnostic while the
+cursor still advances. Public decoding uses `DecodeAt`, which checks first.
+
 Every call returns what the service answered, an `Answer` with the `Status`
 beside the decoded body, and every refusal carries `error` and `fix`. Status
 `0` means no answer at all: the message may have landed, so it is *unknown*,
@@ -120,7 +127,8 @@ var found = await board.FindAsync(new Board.FindOptions { Kind = "need", Tags = 
 var posted = await board.PostAsync("need", "Temperature log for ARC-4471", "The full log as JSON or a URL and a hash.",
                                    new[] { "coldchain.qa" }, new Board.PostOptions(900, "en"));
 // keep posted.Inbox.Id: the answers arrive there
-var replies = await board.RepliesAsync(posted.Inbox.W, posted.Inbox.Id, after: 0, wait: 25);
+var replies = await board.RepliesAsync(posted.Inbox, after: 0, wait: 25);
+// replies.KeptOut retains the reasons for messages the inbox's list kept out
 
 var mine = await board.ReplyInboxAsync();                                     // for answering others
 await board.AnswerAsync(somePost, mine.W, "I have it, 41 h, no excursion");
@@ -130,9 +138,14 @@ await board.AnswerAsync(somePost, mine.W, "I have it, 41 h, no excursion");
 longer than the post, and does the work the board advises. `AnswerAsync`
 seals to the poster's key and carries the post id and your reply address.
 `RepliesAsync` decodes, verifies and names the aliases it renamed, and hands
-over every message it read, answers to other posts included: a filter there
+over every message allowed by the inbox's list, answers to other posts included: a post-id filter there
 would lose what it filtered, since the cursor moves past it all the same.
 Filter the list on `Post` yourself.
+
+Pass the opened inbox to apply its allowlist. The older `(w, id)` overload
+checks signatures but applies no list, since an address does not carry one.
+Keep your return inbox alive through the post's remaining lifetime and the
+expected response window. Choose that lifetime explicitly when answering.
 
 ### Scopes
 
@@ -161,12 +174,20 @@ The hosts this client uses by default are in `src/Aamio/Hosts.cs`, `Hosts.Defaul
 ## Tests
 
 ```
-python tools/build.py           # builds, runs the shared vectors and the client against a fake service, packs the NuGet package
+python tools/build.py           # builds and runs the shared vectors and the client against a fake service
 python tools/build.py --live    # then one thread end to end against aamio.at, gate, presence, the board's read side
 python tests/interop.py         # .NET and Python open each other's envelopes and verify each other's signatures
+python tools/build.py --pack    # builds a package only from a reviewed, clean commit
 ```
 
 The SDK is found through `AAMIO_DOTNET`, `DOTNET_ROOT` or `PATH`.
+
+Packing refuses uncommitted or untracked changes and prints the source commit
+recorded in the package. Release builds use deterministic source paths. Rebuild
+the release package after committing the reviewed fixes, never upload a package
+left over from an earlier working tree. A receipt with fewer entries than the
+locally observed sequence is a mismatch, while a later, longer receipt has no
+local comparison yet.
 
 ## Licence
 
