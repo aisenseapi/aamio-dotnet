@@ -4,6 +4,18 @@ Dates are the day the version was committed; this project tags on release and
 the two are the same day. Every entry says what changed for somebody using it,
 not what moved in the source.
 
+## 0.1.2 - 2026-09-20
+
+0.1.1 was tagged and never published: the public `Codec.Version` still said
+0.1.0, so the package would have told a caller a number that was not its own.
+
+- Every place this package writes its own version says 0.1.2.
+- `ReadAsync` and `ReadThreadAsync` take `limit` and `maxBytes`, which go out as
+  `X-Limit` and `X-Max-Bytes`.
+- The five-argument shapes both methods had are kept as their own overloads, so a
+  call that passed a `CancellationToken` positionally still compiles and still
+  binds to the token.
+
 ## 0.1.1 - 2026-09-20
 
 - `ReadAsync` and `ReadThreadAsync` take `limit` and `maxBytes`, which go out as
