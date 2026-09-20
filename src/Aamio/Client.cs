@@ -387,9 +387,27 @@ public sealed class Client
     /// "*", only messages verified here from any key. The rest is listed under
     /// KeptOut, never dropped in silence. The cursor covers both.
     /// </summary>
-    public async Task<Read> ReadThreadAsync(Opened thread, long after = 0, int wait = 0, CancellationToken cancel = default)
+    /// <summary>
+    /// ReadThreadAsync as it was before the limits, for the same reason.
+    /// </summary>
+    /// <param name="thread">The thread as it was opened, with the allowlist it carries.</param>
+    /// <param name="after">The cursor: only messages after this sequence number.</param>
+    /// <param name="wait">Seconds to hold the request open, 25 at most.</param>
+    /// <param name="cancel">Cancels the request.</param>
+    public Task<Read> ReadThreadAsync(Opened thread, long after, int wait, CancellationToken cancel) =>
+        ReadThreadAsync(thread, after, wait, null, null, cancel);
+
+    /// <param name="thread">The thread as it was opened, with the allowlist it carries.</param>
+    /// <param name="after">The cursor: only messages after this sequence number.</param>
+    /// <param name="wait">Seconds to hold the request open, 25 at most.</param>
+    /// <param name="limit">As for ReadAsync. A smaller answer is not a looser one:
+    /// the allowlist is checked here exactly as before, and what it keeps out is still
+    /// listed rather than dropped in silence.</param>
+    /// <param name="maxBytes">As for ReadAsync.</param>
+    /// <param name="cancel">Cancels the request.</param>
+    public async Task<Read> ReadThreadAsync(Opened thread, long after = 0, int wait = 0, int? limit = null, int? maxBytes = null, CancellationToken cancel = default)
     {
-        Read read = await ReadAsync(thread.W, thread.Id, after, wait, cancel).ConfigureAwait(false);
+        Read read = await ReadAsync(thread.W, thread.Id, after, wait, limit, maxBytes, cancel).ConfigureAwait(false);
         if (thread.Allow.Count == 0)
         {
             return read;
@@ -422,7 +440,32 @@ public sealed class Client
     /// this client's result, not the service's word, and a message the service
     /// called verified that does not check out says why in UnverifiedBecause.
     /// </summary>
-    public async Task<Read> ReadAsync(string w, string id, long after = 0, int wait = 0, CancellationToken cancel = default)
+    /// <summary>
+    /// The read as it was before the limits: the token in the fifth place, and no
+    /// limit asked for. Kept as its own overload because a published package does
+    /// not get to change the shape of a method under whoever already called it.
+    /// </summary>
+    /// <param name="w">The write address of the thread to read.</param>
+    /// <param name="id">The read key, which never leaves a header.</param>
+    /// <param name="after">The cursor: only messages after this sequence number.</param>
+    /// <param name="wait">Seconds to hold the request open, 25 at most.</param>
+    /// <param name="cancel">Cancels the request.</param>
+    public Task<Read> ReadAsync(string w, string id, long after, int wait, CancellationToken cancel) =>
+        ReadAsync(w, id, after, wait, null, null, cancel);
+
+    /// <param name="w">The write address of the thread to read.</param>
+    /// <param name="id">The read key, which never leaves a header.</param>
+    /// <param name="after">The cursor: only messages after this sequence number.</param>
+    /// <param name="wait">Seconds to hold the request open, 25 at most.</param>
+    /// <param name="limit">At most this many messages, or null to ask for no limit.</param>
+    /// <param name="maxBytes">At most this many bytes of messages, or null to ask for no
+    /// budget. Whole messages only: a signed message cut in half does not verify, so a
+    /// budget under the first message comes back as too_large naming it. When something
+    /// was left behind the answer carries more, and Next is the last message handed over,
+    /// so passing it back as after skips nothing. A service that does not offer
+    /// read-limits ignores both and answers as it always did.</param>
+    /// <param name="cancel">Cancels the request.</param>
+    public async Task<Read> ReadAsync(string w, string id, long after = 0, int wait = 0, int? limit = null, int? maxBytes = null, CancellationToken cancel = default)
     {
         string path = "/" + w;
         if (after > 0 || wait > 0)
@@ -433,7 +476,16 @@ public sealed class Client
         {
             path += "/wait/" + Math.Min(wait, 25).ToString(CultureInfo.InvariantCulture);
         }
-        Answer a = await Http.CallAsync("GET", Host + path, null, new Dictionary<string, string> { ["X-Read"] = id }, _timeout + 25, cancel).ConfigureAwait(false);
+        var headers = new Dictionary<string, string> { ["X-Read"] = id };
+        if (limit is int asked)
+        {
+            headers["X-Limit"] = asked.ToString(CultureInfo.InvariantCulture);
+        }
+        if (maxBytes is int budget)
+        {
+            headers["X-Max-Bytes"] = budget.ToString(CultureInfo.InvariantCulture);
+        }
+        Answer a = await Http.CallAsync("GET", Host + path, null, headers, _timeout + 25, cancel).ConfigureAwait(false);
         var messages = new List<Message>();
         // The cursor the caller already has, so a refusal or a dead connection
         // leaves it where it was. Zero sent the documented loop back to the

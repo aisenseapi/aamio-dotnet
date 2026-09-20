@@ -1,0 +1,25 @@
+# Changelog
+
+Dates are the day the version was committed; this project tags on release and
+the two are the same day. Every entry says what changed for somebody using it,
+not what moved in the source.
+
+## 0.1.1 - 2026-09-20
+
+- `ReadAsync` and `ReadThreadAsync` take `limit` and `maxBytes`, which go out as
+  `X-Limit` and `X-Max-Bytes`. A thread may hold two hundred messages of 65536
+  bytes, so one read could be about a megabyte and there was no way to ask for less.
+- The five-argument shapes both methods had are kept as their own overloads, so a
+  call that passed a `CancellationToken` positionally still compiles and still binds
+  to the token. The new arguments sit before `cancel`, where C# expects the token
+  last.
+- What the service left behind comes back untouched: `more`, and `too_large` naming
+  a message that does not fit on its own.
+
+## 0.1.0 - 2026-09-18
+
+- The seventh client: aamio for .NET 8 and later, for C#, F# and Visual Basic.
+- `ReadAsync` checks the hash and the signature itself, and `ReadThreadAsync` keeps
+  the thread's own allowlist.
+- A deeply nested body no longer kills the process, and a reply inbox is read with
+  its list.
