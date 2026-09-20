@@ -206,10 +206,10 @@ internal static class Reader
         var receipt = (Dictionary<string, object?>)v["receipt"]!;
         var lines = ((System.Collections.IEnumerable)receipt["messages"]!).Cast<Dictionary<string, object?>>().ToList();
         var hashes = lines.Select(line => (string)line["sha256"]!).ToList();
-        Check.Ok(Receipt.Verify(receipt, hashes).LocalRootMatches == true, "the exact local sequence matches");
+        Check.Ok(Receipt.Verify(receipt, hashes).LocalHashesMatch == true, "the exact local sequence matches");
         hashes.Add(new string('0', 64));
-        Check.Ok(Receipt.Verify(receipt, hashes).LocalRootMatches == false, "a receipt shorter than the locally observed sequence is a mismatch");
-        Check.Ok(Receipt.Verify(receipt, Array.Empty<string>()).LocalRootMatches == null, "a receipt with later messages is not yet comparable");
+        Check.Ok(Receipt.Verify(receipt, hashes).LocalHashesMatch == false, "a receipt shorter than the locally observed sequence is a mismatch");
+        Check.Ok(Receipt.Verify(receipt, Array.Empty<string>()).LocalHashesMatch == null, "a receipt with later messages is not yet comparable");
 
         Check.Section("shape checks reject a trailing newline");
         Check.Ok(!Address.IsId(new string('a', 26) + "\n") && !Address.IsW(W + "\n") && !Address.IsScopeKey(new string('b', 26) + "\n"), "id, address and scope key end at the end of the string");

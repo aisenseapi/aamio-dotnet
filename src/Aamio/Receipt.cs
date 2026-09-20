@@ -9,11 +9,11 @@ using System.Text;
 namespace Aamio;
 
 /// <summary>
-/// What a client can say about a receipt. LocalRootMatches is null when the
+/// What a client can say about a receipt. LocalHashesMatch is null when the
 /// receipt counts more messages than the client holds, which is a receipt
 /// taken later, not a failure. Fewer messages than were seen here is a mismatch.
 /// </summary>
-public sealed record ReceiptCheck(bool RootAddsUp, bool CommitmentMatches, bool? LocalRootMatches);
+public sealed record ReceiptCheck(bool RootAddsUp, bool CommitmentMatches, bool? LocalHashesMatch);
 
 /// <summary>
 /// What GET /{w}/receipt answers: hashes, times, keys and one root, no

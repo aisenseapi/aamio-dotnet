@@ -97,16 +97,16 @@ internal static class Vectors
         var messages = (List<object?>)receipt["messages"]!;
         Check.Ok(Receipt.Root(messages) == (string?)receipt["root"], "the root recomputed from the lines is the published root");
         ReceiptCheck c = Receipt.Verify(receipt, null);
-        Check.Ok(c.RootAddsUp && c.CommitmentMatches && c.LocalRootMatches == null, "root adds up and commitment matches on a real receipt, local unknown");
+        Check.Ok(c.RootAddsUp && c.CommitmentMatches && c.LocalHashesMatch == null, "root adds up and commitment matches on a real receipt, local unknown");
         Check.Ok(Receipt.Root(new List<object?> { messages[1], messages[0] }) == (string?)receipt["root"], "the order the lines arrive in does not matter, seq does");
         var broken = new Dictionary<string, object?>(receipt);
         var first = new Dictionary<string, object?>((Dictionary<string, object?>)messages[0]!) { ["sha256"] = new string('0', 64) };
         broken["messages"] = new List<object?> { first, messages[1] };
         Check.Ok(!Receipt.Verify(broken, null).RootAddsUp, "one changed hash breaks the root");
         var hashes = new List<string> { (string)((Dictionary<string, object?>)messages[0]!)["sha256"]!, (string)((Dictionary<string, object?>)messages[1]!)["sha256"]! };
-        Check.Ok(Receipt.Verify(receipt, hashes).LocalRootMatches == true, "local hashes that match say so");
-        Check.Ok(Receipt.Verify(receipt, hashes.Take(1).ToList()).LocalRootMatches == null, "fewer local hashes than the receipt counts is null, not a failure");
-        Check.Ok(Receipt.Verify(receipt, new List<string> { hashes[1], hashes[0] }).LocalRootMatches == false, "local hashes in another order do not match");
+        Check.Ok(Receipt.Verify(receipt, hashes).LocalHashesMatch == true, "local hashes that match say so");
+        Check.Ok(Receipt.Verify(receipt, hashes.Take(1).ToList()).LocalHashesMatch == null, "fewer local hashes than the receipt counts is null, not a failure");
+        Check.Ok(Receipt.Verify(receipt, new List<string> { hashes[1], hashes[0] }).LocalHashesMatch == false, "local hashes in another order do not match");
 
         Check.Section("gate vectors");
         string gw = "b4netymg7r5nnt2yiscp";
