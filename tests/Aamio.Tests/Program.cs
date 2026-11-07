@@ -9,6 +9,7 @@ namespace Aamio.Tests;
 ///   dotnet run --project tests/Aamio.Tests -- vectors [testdata/vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- reader [testdata/vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- readlimits
+///   dotnet run --project tests/Aamio.Tests -- domainkeys [testdata/domain_keys_vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- live
 ///   dotnet run --project tests/Aamio.Tests -- interop &lt; request.json
 /// </summary>
@@ -25,12 +26,14 @@ public static class Program
                 return await Reader.Run(args.Length > 1 ? args[1] : "testdata/vectors.json");
             case "readlimits":
                 return await ReadLimits.Run();
+            case "domainkeys":
+                return DomainKeysVectors.Run(args.Length > 1 ? args[1] : "testdata/domain_keys_vectors.json");
             case "live":
                 return await Live.Run();
             case "interop":
                 return Interop.Run();
             default:
-                Console.Error.WriteLine("vectors, reader, readlimits, live or interop");
+                Console.Error.WriteLine("vectors, reader, readlimits, domainkeys, live or interop");
                 return 2;
         }
     }
