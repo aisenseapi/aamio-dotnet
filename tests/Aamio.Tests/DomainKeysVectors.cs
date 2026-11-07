@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 
 namespace Aamio.Tests;
@@ -32,7 +31,9 @@ internal static class DomainKeysVectors
         string there = Path.Combine("..", "aamio-python", "tests", "domain_keys_vectors.json");
         if (File.Exists(there))
         {
-            Check.Ok(File.ReadAllBytes(there).SequenceEqual(here), "the vectors are the ones aamio-python keeps");
+            // Compared without what a checkout does to line breaks.
+            string theirs = File.ReadAllText(there).Replace("\r\n", "\n");
+            Check.Ok(theirs == Encoding.UTF8.GetString(here).Replace("\r\n", "\n"), "the vectors are the ones aamio-python keeps");
         }
 
         foreach (object? each in (List<object?>)v["documents"]!)
