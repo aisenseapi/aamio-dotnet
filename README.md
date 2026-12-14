@@ -215,6 +215,46 @@ are the exact ones the site served, since a list is checked as it was published.
 
 The hosts this client uses by default are in `src/Aamio/Hosts.cs`, `Hosts.DefaultHost` and `Hosts.DefaultBoard`, and no other line of code names a host. Read `https://aamio.at/llms.txt` before changing them, since moves, reserve hosts and what to do while the service is down are announced there, for every aamio service. Change them there to move every default at once, or point one client elsewhere with `new Client(host, keys)` and `new Board(client, host)`. The prefixes in the signing strings, `aamio-v1` and the rest, are protocol and not place, so they stay, or this client stops understanding the others.
 
+## Local status
+
+New in this version, and its shape may still change. An owner started with
+`--monitor` writes `local-status.json` in its home; this reads that file and
+nothing else. Use an explicit, trusted local home on the owner's host. It takes
+no home lock, creates no client, announces no presence and sends nothing.
+
+```csharp
+var reading = Aamio.LocalStatus.Read(home);
+if (reading.GetProperty("state").GetString() == "current")
+    Console.WriteLine(reading.GetProperty("presence").GetString());
+```
+
+The reading is a `System.Text.Json.JsonElement`, immutable, with counters only
+when current. It is not something `Aamio.Json.Write` takes, nor `SendAsync` with
+an object: `LocalStatus.Text(reading)` is its JSON text with every 64-bit count
+intact, and `Json.Parse` of that text gives this client's own dictionaries.
+Treat even a fresh reading as an unsigned observation. Delivery and
+authorisation need separate evidence.
+
+Read at most every two seconds, and never in a tight loop. On Windows the owner
+cannot replace the file while a reader has it open: in a measurement of 14
+December 2026 one reader that never paused had a quarter of the owner's writes
+refused, and eight nearly all of them. A file that is held by another program
+is waited for, up to about a fifth of a second, before the answer is
+`unreadable`.
+
+A missing file, a missing home and a home that is a file read `no_snapshot`. A
+directory, a link or a pipe in place of the file reads `unreadable`: a link is
+never followed. A file kept by a sync client is an ordinary file. A home on a
+share (`\\server\share`, or a drive letter mapped to one) is refused before
+anything is opened; `\\?\C:\...` is the local file it names.
+
+The disk reader takes its clocks itself: the wall clock, and Stopwatch, which
+is QueryPerformanceCounter on Windows and CLOCK_MONOTONIC on Linux, the clock
+the owners write. On other systems a running owner reads `unknown` with reason
+`clock_changed`. For a test, or a host with its own clocks, use
+`LocalStatus.Evaluate(utf8Bytes, wallSeconds, steadySeconds)` with whole Unix
+and shared monotonic seconds. Null input means absent.
+
 ## Tests
 
 ```

@@ -4,6 +4,21 @@ Dates are the day the version was committed; this project tags on release and
 the two are the same day. Every entry says what changed for somebody using it,
 not what moved in the source.
 
+## Unreleased
+
+- `LocalStatus.Read(home)` says how the owner of an aamio home is doing, from another process and without opening the
+  home: no lock, no key and no network. It reads `local-status.json`, the file an owner writes when it is started with
+  `--monitor` (aamio 0.7.11 on PyPI, aamio 0.8.9 on npm, aamio-php 0.4.9), and answers a `JsonElement` whose `state` is
+  `current` with the owner's counts while the snapshot is under 30 seconds old by the calendar and by the system's
+  steady clock both, `stopped` after an orderly end, and otherwise `unknown` with a `reason`: `no_snapshot`, `stale`,
+  `clock_changed` or `unreadable`. `LocalStatus.Text(reading)` gives it as JSON text with every integer exact, and
+  `LocalStatus.Evaluate(bytes, wallSeconds, steadySeconds)` reads given bytes under given clocks. A file a sync client
+  keeps is read as the ordinary file it is; a link, a directory or a device in its place is `unreadable`, and a
+  network path is refused without going to the network.
+  The file is not signed and never says that a message arrived: a receipt does. It is one format in every client, with
+  168 shared cases this package runs. New in this version, and its shape may still change. Read at most every two
+  seconds: on Windows a reader that holds the file open can refuse the owner's write for that moment.
+
 ## 0.2.1 - 2026-11-07
 
 - The domain key format: `DomainKeys.Parse`, `DomainKeys.Match`, `DomainKeys.Make` and `DomainKeys.NormaliseDomain`. A website can publish the public keys of
