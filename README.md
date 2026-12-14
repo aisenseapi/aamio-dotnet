@@ -248,6 +248,12 @@ never followed. A file kept by a sync client is an ordinary file. A home on a
 share (`\\server\share`, or a drive letter mapped to one) is refused before
 anything is opened; `\\?\C:\...` is the local file it names.
 
+On Linux and macOS, give the home as a path without `..`. .NET resolves `..`
+by the spelling of the path before it opens a file, where the other readers
+let the system walk the path, so a home with a link before `..` would be read
+in another folder than the owner's. This reader has not been run on Linux for
+this version.
+
 The disk reader takes its clocks itself: the wall clock, and Stopwatch, which
 is QueryPerformanceCounter on Windows and CLOCK_MONOTONIC on Linux, the clock
 the owners write. On other systems a running owner reads `unknown` with reason
