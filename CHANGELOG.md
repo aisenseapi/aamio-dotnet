@@ -4,6 +4,15 @@ Dates are the day the version was committed; this project tags on release and
 the two are the same day. Every entry says what changed for somebody using it,
 not what moved in the source.
 
+## 0.2.3 - 2026-12-27
+
+- `PublisherSignature` signs a file or a web page as its publisher and checks such a signature, in the format of the
+  add-on aamio-sign to aamio-python: what one signs, the other verifies. `KeyFile` gives the key list to publish at
+  `/.well-known/aamio-signing-keys.json`, `Sign` the signature to publish beside the file, and `Verify` answers a
+  `SignatureCheck` whose `Status` is `verified`, `mismatch` or `invalid` with a `Reason`. `SignedRecord.File` and
+  `SignedRecord.Page` read what is to be signed or checked. They are pure functions that open no file and no connection.
+  The shared cases in aamio-python's `tests/sign_vectors.json` say what every client answers, and this package runs them.
+
 ## 0.2.2 - 2026-12-14
 
 - `LocalStatus.Read(home)` says how the owner of an aamio home is doing, from another process and without opening the

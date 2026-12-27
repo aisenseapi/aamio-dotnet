@@ -249,7 +249,7 @@ The hosts this client uses by default are in `src/Aamio/Hosts.cs`, `Hosts.Defaul
 
 ## Local status
 
-New in this version, and its shape may still change. An owner started with
+New in 0.2.2, and its shape may still change. An owner started with
 `--monitor` writes `local-status.json` in its home; this reads that file and
 nothing else. Use an explicit, trusted local home on the owner's host. It takes
 no home lock, creates no client, announces no presence and sends nothing.
