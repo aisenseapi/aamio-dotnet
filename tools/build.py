@@ -76,6 +76,7 @@ def main():
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "reader", os.path.join("testdata", "vectors.json"))
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "readlimits")
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "domainkeys", os.path.join("testdata", "domain_keys_vectors.json"))
+    run("run", "--no-build", "-c", "Release", "--project", tests, "--", "sign", os.path.join("testdata", "sign_vectors.json"))
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "localstatus", os.path.join("testdata", "local_status_vectors.json"))
     if "--live" in sys.argv:
         run("run", "--no-build", "-c", "Release", "--project", tests, "--", "live")

@@ -10,6 +10,7 @@ namespace Aamio.Tests;
 ///   dotnet run --project tests/Aamio.Tests -- reader [testdata/vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- readlimits
 ///   dotnet run --project tests/Aamio.Tests -- domainkeys [testdata/domain_keys_vectors.json]
+///   dotnet run --project tests/Aamio.Tests -- sign [testdata/sign_vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- localstatus [testdata/local_status_vectors.json]
 ///   dotnet run --project tests/Aamio.Tests -- --local-status HOME
 ///   dotnet run --project tests/Aamio.Tests -- live
@@ -30,6 +31,8 @@ public static class Program
                 return await ReadLimits.Run();
             case "domainkeys":
                 return DomainKeysVectors.Run(args.Length > 1 ? args[1] : "testdata/domain_keys_vectors.json");
+            case "sign":
+                return SignVectors.Run(args.Length > 1 ? args[1] : "testdata/sign_vectors.json");
             case "localstatus":
                 return LocalStatusVectors.Run(args.Length > 1 ? args[1] : "testdata/local_status_vectors.json");
             case "--local-status" when args.Length == 2:
@@ -40,7 +43,7 @@ public static class Program
             case "interop":
                 return Interop.Run();
             default:
-                Console.Error.WriteLine("vectors, reader, readlimits, domainkeys, localstatus, --local-status HOME, live or interop");
+                Console.Error.WriteLine("vectors, reader, readlimits, domainkeys, sign, localstatus, --local-status HOME, live or interop");
                 return 2;
         }
     }

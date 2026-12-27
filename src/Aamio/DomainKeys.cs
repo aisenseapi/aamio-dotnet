@@ -139,30 +139,7 @@ public static class DomainKeys
         {
             throw new InvalidDomainKeysException("body_limit");
         }
-        string text;
-        try
-        {
-            text = new UTF8Encoding(false, true).GetString(raw);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new InvalidDomainKeysException("not_utf8");
-        }
-        if (text.StartsWith('﻿'))
-        {
-            throw new InvalidDomainKeysException("byte_order_mark");
-        }
-        var reader = new Reader(text);
-        object? value = reader.Value(1);
-        reader.Skip();
-        if (reader.At != text.Length)
-        {
-            throw new InvalidDomainKeysException("invalid_json");
-        }
-        if (value is not Dictionary<string, object?> document)
-        {
-            throw new InvalidDomainKeysException("object_required");
-        }
+        Dictionary<string, object?> document = StrictObject(raw);
         // A long of 1 and nothing looser: 1.0, 1e0 and true are not the integer 1.
         if (!document.TryGetValue("aamio_keys", out object? version) || version is not long number || number != Version)
         {
@@ -198,6 +175,36 @@ public static class DomainKeys
             entries.Add(new DomainKey(key, name));
         }
         return entries;
+    }
+
+    /// <summary>
+    /// One JSON object in UTF-8 under the format's limits: unique member names, finite
+    /// numbers, integers within 2^53 - 1 and at most 16 levels. A publisher's key list
+    /// and signature are read under the same ones.
+    /// </summary>
+    internal static Dictionary<string, object?> StrictObject(byte[] raw)
+    {
+        string text;
+        try
+        {
+            text = new UTF8Encoding(false, true).GetString(raw);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new InvalidDomainKeysException("not_utf8");
+        }
+        if (text.StartsWith('﻿'))
+        {
+            throw new InvalidDomainKeysException("byte_order_mark");
+        }
+        var reader = new Reader(text);
+        object? value = reader.Value(1);
+        reader.Skip();
+        if (reader.At != text.Length)
+        {
+            throw new InvalidDomainKeysException("invalid_json");
+        }
+        return value as Dictionary<string, object?> ?? throw new InvalidDomainKeysException("object_required");
     }
 
     /// <summary>
