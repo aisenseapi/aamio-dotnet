@@ -111,6 +111,12 @@ a second on one core, 24 bits in seconds and 32 bits in about half an hour.
 `Gate` has the pieces on their own: `Canonical`, `Hash`, `Solve`, `ZeroBits`,
 `Plan`.
 
+A message to an address where no inbox is open makes a new inbox there, and the
+answer is 201 like any other. When the owner closed the old one, nobody reads
+it. Before you answer an address somebody gave you, call `GateAsync(w, true)`.
+It returns null when the inbox has closed or expired, and when the service did
+not answer. Send nothing then.
+
 
 ## Asking for a small answer
 
