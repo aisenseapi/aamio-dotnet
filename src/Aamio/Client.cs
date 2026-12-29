@@ -24,11 +24,14 @@ public sealed class Client
     public const int MaxBody = 65536;
 
     private static readonly Regex Digits = new("^[0-9]+\\z", RegexOptions.CultureInvariant);
+    private static readonly Regex InstanceName = new("^[a-z2-7]{16}\\z", RegexOptions.CultureInvariant);
     private const string StoppedFix = "Open an address whose conditions this client can meet, or update the client.";
 
     private readonly ConcurrentDictionary<string, Dictionary<string, object?>?> _gates = new();
     /// <summary>X-Seconds-Left per address, and the Stopwatch timestamp it was read at.</summary>
     private readonly ConcurrentDictionary<string, (double Seconds, long Stamp)> _gateLeft = new();
+    /// <summary>X-Instance per address: which thread the gate kept for it is the gate of.</summary>
+    private readonly ConcurrentDictionary<string, string> _gateOf = new();
     private readonly int _timeout;
 
     public Client(string? host = null, Keys? keys = null, int timeoutSeconds = 40)
@@ -117,6 +120,7 @@ public sealed class Client
         }
         Answer a = await CallAsync("GET", Host + "/" + w + "/gate", null, null, cancel).ConfigureAwait(false);
         Dictionary<string, object?>? gate = null;
+        _gateOf.TryRemove(w, out _);
         if (a.Status == 200)
         {
             gate = a.Map ?? new Dictionary<string, object?>();
@@ -126,16 +130,21 @@ public sealed class Client
             {
                 _gateLeft[w] = (double.Parse(left, CultureInfo.InvariantCulture), Stopwatch.GetTimestamp());
             }
+            if (a.Headers.TryGetValue("x-instance", out string? instance) && InstanceName.IsMatch(instance.Trim()))
+            {
+                _gateOf[w] = instance.Trim();
+            }
         }
         _gates[w] = gate;
         return gate;
     }
 
-    /// <summary>Drops the gate kept for w and the time it said: they belong to an inbox that may not be there now.</summary>
+    /// <summary>Drops the gate kept for w and what it said: they belong to an inbox that may not be there now.</summary>
     public void ForgetGate(string w)
     {
         _gates.TryRemove(w, out _);
         _gateLeft.TryRemove(w, out _);
+        _gateOf.TryRemove(w, out _);
     }
 
     /// <summary>
@@ -167,6 +176,14 @@ public sealed class Client
         return Math.Max(0, said.Seconds - Stopwatch.GetElapsedTime(said.Stamp).TotalSeconds);
     }
 
+    /// <summary>
+    /// Which thread the gate read for w is the gate of, null when no gate was
+    /// read or it did not name one. As Expect it makes a message one for that
+    /// very thread: it is stored there or nowhere, also when its owner has
+    /// closed it and opened another at the same address since.
+    /// </summary>
+    public string? Instance(string w) => _gateOf.TryGetValue(w, out string? name) ? name : null;
+
     /// <summary>How a write is shaped: unsigned, sealed to a key, or marked as JSON.</summary>
     public sealed record SendOptions(bool Unsigned = false, string? SealTo = null, bool IsJson = false)
     {
@@ -175,6 +192,17 @@ public sealed class Client
         public static SendOptions JsonBody { get; } = new(IsJson: true);
 
         public static SendOptions SealedTo(string key) => new(SealTo: key, IsJson: true);
+
+        /// <summary>
+        /// What has to be at the address for the message to be stored, judged
+        /// by the service where it stores it. "open" is an inbox its owner has
+        /// opened or read, and that is still open. An instance, as Instance or
+        /// the answer to OpenAsync gives it, is that very thread. When it is
+        /// not there, nothing is stored and the status is 412. Left out, a
+        /// message to an address where nothing is opens a new thread there. A
+        /// service that does not declare write-expect passes over it.
+        /// </summary>
+        public string? Expect { get; init; }
 
         /// <summary>The same options, but the write goes without X-Key and X-Sig.</summary>
         public SendOptions WithoutSignature() => this with { Unsigned = true };
@@ -239,6 +267,10 @@ public sealed class Client
                 headers["X-Key"] = key;
                 headers["X-Sig"] = signer.Sign(Keys.ThreadSigningInput(w, bytes));
             }
+            if (o.Expect != null)
+            {
+                headers["X-Expect"] = o.Expect;
+            }
             string? work = null;
             if (bits > 0)
             {
@@ -297,7 +329,7 @@ public sealed class Client
         }
         // An inbox that is not there, or has expired, takes its gate with it:
         // the next send here reads the gate of whatever is there then.
-        if (done.Answer.Status is 404 or 410)
+        if (done.Answer.Status is 404 or 410 or 412)
         {
             ForgetGate(w);
         }

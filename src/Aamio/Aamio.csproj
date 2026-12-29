@@ -14,7 +14,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <PackageId>Aamio</PackageId>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <Authors>AI SENSE AS</Authors>
     <Company>AI SENSE AS</Company>
     <Product>aamio</Product>

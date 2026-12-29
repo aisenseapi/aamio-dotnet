@@ -360,6 +360,82 @@ internal static class Vectors
         var expired = new Client("https://fake.test", ka);
         Check.Ok((await expired.SendAsync("qqqqqqqqqqqqqqqqqqqq", "hello")).Status == 410 && expired.SecondsLeft("qqqqqqqqqqqqqqqqqqqq") < 0, "an inbox that answers 410 takes its gate with it");
 
+        // What a writer expects at the address, which the service judges where
+        // it stores the message: an inbox can close between the look at its
+        // gate and the message. It is said when the caller asks for it, and
+        // always by an answer to a post, whose inbox the board has seen open.
+        var expects = new List<string>();
+        int expectStatus = 201;
+        Http.Override = (method, url, reqBody, headers) =>
+        {
+            if (url.EndsWith("/gate", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new Answer(200, Json.Object("{}"), SecondsLeftHeader("600")));
+            }
+            expects.Add(headers != null && headers.TryGetValue("X-Expect", out string? expect) ? expect : "-");
+            return Codec.Utf8(reqBody!) == "work" && !headers!.ContainsKey("X-Work")
+                ? Reply(428, "{\"error\":\"Work is asked for\",\"gate\":{\"require\":{\"pow\":{\"bits\":4,\"covers\":1}}},\"seconds_left\":600}")
+                : Reply(expectStatus, "{\"seq\":1,\"error\":\"x\",\"fix\":\"y\"}");
+        };
+        var expecting = new Client("https://fake.test", ka);
+        await expecting.SendAsync("qqqqqqqqqqqqqqqqqqqq", "nothing said");
+        await expecting.SendAsync("qqqqqqqqqqqqqqqqqqqq", Codec.Utf8("an open inbox"), new Client.SendOptions { Expect = "open" });
+        await expecting.SendAsync("qqqqqqqqqqqqqqqqqqqq", Codec.Utf8("unsigned, that very thread"), new Client.SendOptions { Expect = "abcdefghijklmnop" }.WithoutSignature());
+        var afterWork = await expecting.SendAsync("qqqqqqqqqqqqqqqqqqqq", Codec.Utf8("work"), new Client.SendOptions { Expect = "open" });
+        Check.Ok(afterWork.Status == 201 && afterWork.Work != null && expects.SequenceEqual(new[] { "-", "open", "abcdefghijklmnop", "open", "open" }), "a message says what it expects only when it is asked to, and again when it goes once more with its work: " + string.Join(" ", expects));
+        expects.Clear();
+        var answered = await new Board(expecting, "https://board.fake.test").AnswerAsync(new Dictionary<string, object?> { ["id"] = "pppppppppppppppppppp", ["w"] = "qqqqqqqqqqqqqqqqqqqq", ["key"] = kb.PublicKey }, "rrrrrrrrrrrrrrrrrrrr", "I can");
+        Check.Ok(answered.Status == 201 && expects.SequenceEqual(new[] { "open" }), "an answer to a post expects its inbox to be open");
+        expectStatus = 412;
+        var notOpen = await expecting.SendAsync("qqqqqqqqqqqqqqqqqqqq", Codec.Utf8("hello"), new Client.SendOptions { Expect = "open" });
+        Check.Ok(notOpen.Status == 412 && !notOpen.Stopped && expecting.SecondsLeft("qqqqqqqqqqqqqqqqqqqq") < 0, "an inbox that is not open takes its gate with it, and the answer is given as it came");
+
+        // A gate says which thread it is the gate of, and a message can be for
+        // that very one: an inbox closed and opened again at the same address
+        // is another inbox.
+        const string inboxAt = "qqqqqqqqqqqqqqqqqqqq", firstThread = "abcdefghijklmn27";
+        string? named = firstThread;
+        string stores = firstThread;
+        int gateStatus = 200;
+        Http.Override = (method, url, reqBody, headers) =>
+        {
+            if (!url.EndsWith("/gate", StringComparison.Ordinal))
+            {
+                return Reply(headers != null && headers.TryGetValue("X-Expect", out string? expect) && expect == stores ? 201 : 412, "{}");
+            }
+            var said = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (named != null)
+            {
+                said["x-instance"] = named;
+            }
+            return Task.FromResult(new Answer(gateStatus, Json.Object("{}"), said));
+        };
+        var very = new Client("https://fake.test");
+        bool unread = very.Instance(inboxAt) == null;
+        await very.GateAsync(inboxAt, true);
+        var toIt = await very.SendAsync(inboxAt, Codec.Utf8("hello"), new Client.SendOptions { Expect = very.Instance(inboxAt) });
+        Check.Ok(unread && very.Instance(inboxAt) == firstThread && toIt.Status == 201, "a gate that was read names its thread, and a message can be for that very one");
+        stores = "bbbbbbbbbbbbbbbb";
+        var toAnother = await very.SendAsync(inboxAt, Codec.Utf8("hello"), new Client.SendOptions { Expect = very.Instance(inboxAt) });
+        Check.Ok(toAnother.Status == 412 && very.Instance(inboxAt) == null, "another thread at the same address gets nothing, and the one that is gone is forgotten");
+        var taken = new List<string>();
+        foreach (string? name in new[] { null, "", "abcdefghijklmn2", "abcdefghijklmn277", "ABCDEFGHIJKLMN27", "abcdefghijklmn21", "abcdefg hijklmn2", "open", "abcdefghijklmn27, bbbbbbbbbbbbbbbb" })
+        {
+            named = firstThread;
+            await very.GateAsync(inboxAt, true);
+            named = name;
+            await very.GateAsync(inboxAt, true);
+            if (very.Instance(inboxAt) is string kept)
+            {
+                taken.Add(name + ": " + kept);
+            }
+        }
+        Check.Ok(taken.Count == 0, "what is no name of a thread is not taken for one, and the one from before is not kept: " + string.Join(", ", taken));
+        named = firstThread;
+        await very.GateAsync(inboxAt, true);
+        gateStatus = 404;
+        Check.Ok(await very.GateAsync(inboxAt, true) == null && very.Instance(inboxAt) == null, "a gate that is gone names nobody");
+
         // The time an inbox still takes writes comes from a header on its gate,
         // and a send whose work cannot fit in it sends nothing and says why.
         var heavyPosts = new List<string>();

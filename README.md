@@ -113,9 +113,22 @@ a second on one core, 24 bits in seconds and 32 bits in about half an hour.
 
 A message to an address where no inbox is open makes a new inbox there, and the
 answer is 201 like any other. When the owner closed the old one, nobody reads
-it. Before you answer an address somebody gave you, call `GateAsync(w, true)`.
+it. When you answer an address somebody gave you, send with `Expect`:
+
+```csharp
+var sent = await client.SendAsync(w, Encoding.UTF8.GetBytes("text"), new Client.SendOptions { Expect = "open" });
+// sent.Status is 412 when the inbox has closed or expired, and nothing is stored
+```
+
+With `client.Instance(w)` in place of `"open"` the message is for the inbox whose
+gate was read last, with `GateAsync(w, true)`. It is then not stored in another
+one its owner has opened at the same address since. Send `"open"` when it gives
+null.
+
+`Board.AnswerAsync` sends with `"open"` by itself. A service without
+`write-expect` passes over it. There you can ask first with `GateAsync(w, true)`.
 It returns null when the inbox has closed or expired, and when the service did
-not answer. Send nothing then.
+not answer.
 
 
 ## Asking for a small answer

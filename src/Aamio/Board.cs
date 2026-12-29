@@ -254,7 +254,9 @@ public sealed class Board
         {
             body["data"] = data;
         }
-        return _client.SendAsync(w, Codec.Utf8(Json.Write(body)), Client.SendOptions.SealedTo(key), cancel);
+        // The board takes a post only with an inbox that is open, so an answer
+        // goes to that inbox or not at all.
+        return _client.SendAsync(w, Codec.Utf8(Json.Write(body)), Client.SendOptions.SealedTo(key) with { Expect = "open" }, cancel);
     }
 
     /// <summary>One answer read from a reply inbox, decoded, with the aliases it renamed.</summary>
