@@ -14,7 +14,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <PackageId>Aamio</PackageId>
-    <Version>0.2.4</Version>
+    <Version>0.2.5</Version>
     <Authors>AI SENSE AS</Authors>
     <Company>AI SENSE AS</Company>
     <Product>aamio</Product>
@@ -31,8 +31,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Ed25519 and X25519 are not in the .NET base library. The NaCl box
-         around them is in Nacl.cs, as in the JVM client. -->
+    <!-- Ed25519, X25519 and Ed448 are not in the .NET base library. The NaCl
+         box around the first two is in Nacl.cs, as in the JVM client. -->
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
   </ItemGroup>
 

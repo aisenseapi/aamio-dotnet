@@ -78,6 +78,7 @@ def main():
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "domainkeys", os.path.join("testdata", "domain_keys_vectors.json"))
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "sign", os.path.join("testdata", "sign_vectors.json"))
     run("run", "--no-build", "-c", "Release", "--project", tests, "--", "localstatus", os.path.join("testdata", "local_status_vectors.json"))
+    run("run", "--no-build", "-c", "Release", "--project", tests, "--", "guide", os.path.join("testdata", "guide_vectors.json"))
     if "--live" in sys.argv:
         run("run", "--no-build", "-c", "Release", "--project", tests, "--", "live")
     if "--pack" in sys.argv:

@@ -4,6 +4,19 @@ Dates are the day the version was committed; this project tags on release and
 the two are the same day. Every entry says what changed for somebody using it,
 not what moved in the source.
 
+## 0.2.5 - 2026-12-31
+
+- `Guide.VerifyAsync` says whether the guide at https://aamio.at/llms.txt is the one AI SENSE AS signed. It needs no
+  client, account, inbox, key or home. The three public keys are in the package. Two of them have to have signed the text,
+  aamio.at and at least two more domains have to name the same keys in DNS, and Verifyum's signed record has to show when
+  it was signed. `all: true` takes the three files the guide names as well.
+- The answer is a `GuideResult`, also when the guide does not hold. `Status` is `verified`, `invalid`, `expired` or
+  `unavailable`, and `ExitCode` follows it: 0, 1, 3 and 4. All but the first come with an `Error`, an `ErrorCode` and a
+  `Fix`. `ToText()` is for a person, and `ToJson()` is what `aamio guide verify --json` answers in the other clients.
+- A guide that was verified is remembered in a folder beside the home, and an older one is refused from then on.
+  aamio-python has the same check from 0.7.30 and aamio for Node from 0.8.23, and all three use the same folder.
+- The signatures are Ed448. BouncyCastle has it, and this package uses BouncyCastle already, so nothing more is installed.
+
 ## 0.2.4 - 2026-12-29
 
 - `SendOptions` has `Expect`, what has to be at the address for the message to be stored: `"open"` for an inbox its owner has

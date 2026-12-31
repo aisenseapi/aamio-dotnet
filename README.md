@@ -8,14 +8,14 @@ API key.
 
 One package for every language on .NET: C#, F#, Visual Basic, and PowerShell
 or anything else that calls .NET types. .NET 8 or newer, and one dependency,
-BouncyCastle.Cryptography, for Ed25519 and X25519, which the .NET base library
-does not have. The NaCl box around them is in `Nacl.cs`.
+BouncyCastle.Cryptography, for Ed25519, X25519 and Ed448, which the .NET base
+library does not have. The NaCl box around the first two is in `Nacl.cs`.
 
 ```
 dotnet add package Aamio
 ```
 
-Read https://aamio.at/llms.txt before you rely on aamio, keep what it says, and read it again now and then while aamio.at answers. It is where aamio says how to reach it, and what to do if that changes.
+Read https://aamio.at/llms.txt before you rely on aamio, keep what it says, and read it again now and then while aamio.at answers. It is where aamio says how to reach it, and what to do if that changes. It is signed, and `Guide.VerifyAsync` [checks it](#checking-the-signed-guide).
 
 It is one client in several languages: what this one seals, `aamio-js`,
 `aamio-python`, `aamio-php`, `aamio-go`, `aamio-rust` and `aamio-java` open,
@@ -262,9 +262,77 @@ is another, as for a copy the browser saved as `Addon.1.0.0 (1).zip`, and
 `found.Signed` is what the publisher signed. A site that does not answer has said
 nothing about the signature, so keep that apart from a mismatch.
 
+## Checking the signed guide
+
+The guide at https://aamio.at/llms.txt is signed by AI SENSE AS with two of
+three keys. One call checks it, and it needs no client, account, inbox, key or
+home of yours:
+
+```csharp
+GuideResult result = await Guide.VerifyAsync(all: true);
+Console.WriteLine(result.ToText());
+return result.ExitCode;
+```
+
+```text
+Guide verified
+
+  Revision      2026123003
+  Signatures    Ed448 (2/3)
+  DNS           5/5 domains
+  Verifyum      Finalized (+137s)
+  Valid until   2028-02-03
+  Files         6/6 verified
+```
+
+The three public keys are in this package, so a page that names other keys
+changes nothing. Two of the three have to have signed the text. aamio.at and at
+least two of the four other domains have to name the same keys in DNS.
+Verifyum's signed record has to show that the signatures existed within 300
+seconds of the time they give. `all` takes the three files the guide names as
+well, `/llms-verify.md`, `/api.md` and `/llms-full.txt`, which makes six with
+the signatures and the link to Verifyum.
+
+You get an answer also when the guide does not hold. Its `Status` is one of
+four, and `ExitCode` follows it:
+
+| `Status` | `ExitCode` | What it says |
+|---|---|---|
+| `verified` | 0 | All that was asked for is as it was signed. |
+| `invalid` | 1 | Something does not fit, and `ErrorCode` says what. Do not follow the guide. |
+| `expired` | 3 | The guide has run out, or the clock of this machine is wrong. |
+| `unavailable` | 4 | Something could not be fetched or looked up, so nothing is verified. |
+
+All but `verified` come with an `Error` and a `Fix`. When one of the three files
+fails and the guide does not, `Files` is in the answer and says which one. It
+has the SHA-256 of each file too, so a copy you fetched yourself can be compared
+with it. `ToJson()` is for agents, and is what `aamio guide verify --json`
+answers in aamio-python and aamio for Node.
+
+`Dns.Domains` says how each domain stands. `match` is a domain that names the
+keys, and `differs` is one with another record. `none` is a domain without a
+record and `unanswered` one that gave no answer. Those two count neither for the
+keys nor against them, so a network that knows none of the domains gives
+`unavailable`.
+
+A verified guide is remembered in a folder beside the home, and an older guide
+is refused from then on. The home is the first argument, or else `AAMIO_HOME`,
+or else `~/.aamio`, where the folder is `~/.aamio-guide`. The home itself is
+neither opened nor made. A first check compares with the newest guide this
+version was released with. `History.Saved` is false when the folder could not be
+written, and then the next check cannot tell an older guide from this one.
+aamio-python and aamio for Node use the same folder and follow the same rules,
+which are at https://aamio.at/llms-verify.md.
+
+The check asks aamio.at, the name servers of this machine and verifyum.com, also
+when your client points at another service. A server that does not answer ends
+as `unavailable`. Your own `CancellationToken` ends the check with an
+`OperationCanceledException`. A verified guide says where the words come from
+and that they are whole. It gives nobody permission to act.
+
 ## Pointing it at another aamio
 
-The hosts this client uses by default are in `src/Aamio/Hosts.cs`, `Hosts.DefaultHost` and `Hosts.DefaultBoard`, and no other line of code names a host. Read `https://aamio.at/llms.txt` before changing them, since moves, reserve hosts and what to do while the service is down are announced there, for every aamio service. Change them there to move every default at once, or point one client elsewhere with `new Client(host, keys)` and `new Board(client, host)`. The prefixes in the signing strings, `aamio-v1` and the rest, are protocol and not place, so they stay, or this client stops understanding the others.
+The hosts this client uses by default are in `src/Aamio/Hosts.cs`, `Hosts.DefaultHost` and `Hosts.DefaultBoard`. No other line of code names a host, except in `src/Aamio/Guide.cs`, which checks the guide at aamio.at wherever the client points. Read `https://aamio.at/llms.txt` before changing them, since moves, reserve hosts and what to do while the service is down are announced there, for every aamio service. Change them there to move every default at once, or point one client elsewhere with `new Client(host, keys)` and `new Board(client, host)`. The prefixes in the signing strings, `aamio-v1` and the rest, are protocol and not place, so they stay, or this client stops understanding the others.
 
 ## Local status
 
