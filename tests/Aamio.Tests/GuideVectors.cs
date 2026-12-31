@@ -249,6 +249,28 @@ internal static class GuideVectors
         await Says("a number with 200000 digits is past what a number here can be", bad, proof, slot, "\"slot\":" + new string('9', 200_000));
         await Says("and beside the keys it is nobody's concern", null, keys, "{\"schema\"", "{\"n\":" + new string('9', 200_000) + ",\"schema\"");
 
+        // The name of Verifyum's key stands in two places, and no shared case has it as a number. One number is the same however
+        // it is written, as it is to aamio-python and to aamio for Node, and a text is no number.
+        async Task Called(string inProof, string inList, string? code)
+        {
+            Case given = Of("the guide, its signatures and its proof");
+            const string name = "\"key_id\":\"test-1\"";
+            string wasProof = (string)given.Files[proof]!, wasKeys = (string)given.Files[keys]!;
+            given.Files[proof] = wasProof.Replace(name, "\"key_id\":" + inProof);
+            given.Files[keys] = wasKeys.Replace(name, "\"key_id\":" + inList);
+            GuideResult answer = await given.VerifyAsync(Path.Combine(root, "verifyum"));
+            Ok(wasProof.Split(name).Length == 2 && wasKeys.Split(name).Length == 2 && answer.ErrorCode == code && answer.Status == (code == null ? "verified" : "invalid"),
+                $"a key called {inProof} in the proof and {inList} in the list", answer.ToJson);
+        }
+        foreach (var (inProof, inList) in new[] { ("7", "7"), ("7", "7.0"), ("7.0", "7"), ("1e0", "1"), ("70e-1", "7"), ("-0.0", "0"), ("7.5", "7.5") })
+        {
+            await Called(inProof, inList, null);
+        }
+        foreach (var (inProof, inList) in new[] { ("7", "8"), ("7", "7.5"), ("\"7\"", "7"), ("7", "\"7\"") })
+        {
+            await Called(inProof, inList, bad);
+        }
+
         await Says("a text may be written with escapes", null, proof, "\"solana\"", "\"\\u0073ol\\u0061na\"");
         await Says("half a character is in no text that was signed", bad, proof, "\"submitted_at\":\"", "\"submitted_at\":\"\\ud800");
         await Says("neither does it stand for the character that takes its place", bad, proof, "\"submitted_at\":\"", "\"submitted_at\":\"\ufffd", changed => Resigned(changed).Replace("\ufffd", "\\ud800"));

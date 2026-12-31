@@ -398,7 +398,7 @@ public static class Guide
         Dictionary<string, object?> service = await VerifyumAsync(world, "https://verifyum.com/.well-known/verifyum-service-keys.json", cancel).ConfigureAwait(false);
         var by = made as Dictionary<string, object?>;
         Dictionary<string, object?>? key = (service.GetValueOrDefault("keys") as List<object?>)?.OfType<Dictionary<string, object?>>().FirstOrDefault(each =>
-            by != null && Equals(each.GetValueOrDefault("key_id"), by.GetValueOrDefault("key_id")) && each.GetValueOrDefault("network") is "mainnet-beta"
+            by != null && Equals(Number(each.GetValueOrDefault("key_id")), Number(by.GetValueOrDefault("key_id"))) && each.GetValueOrDefault("network") is "mainnet-beta"
             && each.GetValueOrDefault("algorithm") is "ed25519" && by.GetValueOrDefault("algorithm") is "ed25519" && each.GetValueOrDefault("status") is "active" or "retired");
         string? listed = key?.GetValueOrDefault("public_key") as string, signature = by?.GetValueOrDefault("value") as string;
         string whole = Json.Canonical(proof);
@@ -415,6 +415,9 @@ public static class Guide
         }
         return at;
     }
+
+    /// <summary>A whole number as the integer it is, however it was written: 2.0 is 2, as it is in JavaScript and to Python here.</summary>
+    private static object? Number(object? value) => value is double number && Math.Abs(number) < 1L << 53 && number == Math.Floor(number) ? (long)number : value;
 
     /// <summary>Whether the fields are these and no other, each a text or a whole number that every JSON reader has, but for the anchor.</summary>
     private static bool Holds(Dictionary<string, object?> value, string[] fields) =>
